@@ -16,6 +16,8 @@ import os
 import re
 import shutil
 import subprocess
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -753,6 +755,334 @@ def split_context_notes(value: str | None) -> list[str]:
         if line:
             parts.append(line)
     return parts
+
+
+def fetch_json_url(url: str, timeout: int = 20) -> dict[str, Any]:
+    request = urllib.request.Request(url, headers={"User-Agent": "sam-hermes-stack/0.1"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def extract_openalex_authors(work: dict[str, Any]) -> list[str]:
+    authors: list[str] = []
+    for authorship in work.get("authorships", [])[:8]:
+        author = authorship.get("author") or {}
+        name = author.get("display_name")
+        if name:
+            authors.append(str(name))
+    return authors
+
+
+def classify_source_tier(work: dict[str, Any]) -> str:
+    source = work.get("primary_location", {}).get("source") or {}
+    source_type = (source.get("type") or "").lower()
+    work_type = (work.get("type") or "").lower()
+    if work_type in {"preprint", "posted-content"} or "preprint" in source_type:
+        return "preprint"
+    if source_type == "journal" or work_type in {"article", "review"}:
+        return "peer-reviewed"
+    if source_type in {"repository", "book series"}:
+        return "primary"
+    if work_type in {"book", "book-chapter", "report"}:
+        return "secondary"
+    return "unclassified"
+
+
+def normalize_openalex_work(work: dict[str, Any]) -> dict[str, Any]:
+    location = work.get("primary_location") or {}
+    source = location.get("source") or {}
+    doi = work.get("doi")
+    return {
+        "title": work.get("title") or "Untitled",
+        "authors": extract_openalex_authors(work),
+        "year": work.get("publication_year"),
+        "venue": source.get("display_name"),
+        "source_type": source.get("type"),
+        "work_type": work.get("type"),
+        "doi": doi,
+        "url": doi or work.get("id") or location.get("landing_page_url"),
+        "cited_by_count": work.get("cited_by_count", 0),
+        "abstract": abstract_from_openalex(work),
+        "source_database": "OpenAlex",
+        "evidence_tier": classify_source_tier(work),
+        "is_open_access": bool((work.get("open_access") or {}).get("is_oa")),
+    }
+
+
+def abstract_from_openalex(work: dict[str, Any]) -> str:
+    inverted = work.get("abstract_inverted_index")
+    if not isinstance(inverted, dict):
+        return ""
+    positioned: list[tuple[int, str]] = []
+    for word, positions in inverted.items():
+        if isinstance(positions, list):
+            positioned.extend((int(position), str(word)) for position in positions)
+    return " ".join(word for _, word in sorted(positioned))[:1200]
+
+
+def load_literature_fixture(path_text: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    fixture_path = Path(path_text).expanduser().resolve()
+    payload = load_json(fixture_path)
+    if "results" in payload:
+        works = [normalize_openalex_work(work) for work in payload.get("results", [])]
+    else:
+        works = payload.get("sources", [])
+    return works, {"mode": "fixture", "fixture_path": str(fixture_path)}
+
+
+def search_openalex(topic: str, limit: int) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    params = urllib.parse.urlencode(
+        {
+            "search": topic,
+            "per-page": max(1, min(limit, 25)),
+            "sort": "cited_by_count:desc",
+        }
+    )
+    url = f"https://api.openalex.org/works?{params}"
+    payload = fetch_json_url(url)
+    works = [normalize_openalex_work(work) for work in payload.get("results", [])]
+    return works, {"mode": "live", "database": "OpenAlex", "url": url}
+
+
+def write_literature_scan_artifacts(
+    run_dir: Path,
+    topic: str,
+    domain: str,
+    sources: list[dict[str, Any]],
+    search_meta: dict[str, Any],
+    limit: int,
+) -> dict[str, str]:
+    source_table_path = run_dir / "source-table.md"
+    papers_json_path = run_dir / "papers.json"
+    search_strategy_path = run_dir / "search-strategy.md"
+    evidence_map_path = run_dir / "evidence-map.md"
+    excluded_sources_path = run_dir / "excluded-sources.md"
+
+    table_lines = [
+        "# Source Table",
+        "",
+        "| Tier | Year | Title | Authors | Venue | DOI/URL | Cited By |",
+        "| --- | ---: | --- | --- | --- | --- | ---: |",
+    ]
+    for source in sources:
+        authors = ", ".join(source.get("authors", [])[:3])
+        if len(source.get("authors", [])) > 3:
+            authors += " et al."
+        table_lines.append(
+            "| {tier} | {year} | {title} | {authors} | {venue} | {url} | {cited} |".format(
+                tier=source.get("evidence_tier") or "unclassified",
+                year=source.get("year") or "",
+                title=str(source.get("title") or "").replace("|", "\\|"),
+                authors=authors.replace("|", "\\|"),
+                venue=str(source.get("venue") or "").replace("|", "\\|"),
+                url=source.get("doi") or source.get("url") or "",
+                cited=source.get("cited_by_count", 0),
+            )
+        )
+    source_table_path.write_text("\n".join(table_lines) + "\n", encoding="utf-8")
+    write_json(papers_json_path, {"topic": topic, "domain": domain, "sources": sources})
+
+    search_strategy_path.write_text(
+        "\n".join(
+            [
+                "# Search Strategy",
+                "",
+                f"- Topic: {topic}",
+                f"- Domain: {domain}",
+                f"- Mode: {search_meta.get('mode')}",
+                f"- Database: {search_meta.get('database', 'fixture')}",
+                f"- Limit: {limit}",
+                f"- Fixture path: `{search_meta.get('fixture_path')}`" if search_meta.get("fixture_path") else "- Fixture path: none",
+                f"- Query URL: `{search_meta.get('url')}`" if search_meta.get("url") else "- Query URL: none",
+                "",
+                "## Limitations",
+                "",
+                "- This is an initial scan, not a comprehensive systematic review.",
+                "- Source tier labels are heuristic and require human review.",
+                "- Peer-reviewed status is inferred from available metadata and should be verified before high-stakes use.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    peer_reviewed = [source for source in sources if source.get("evidence_tier") == "peer-reviewed"]
+    preprints = [source for source in sources if source.get("evidence_tier") == "preprint"]
+    evidence_map_path.write_text(
+        "\n".join(
+            [
+                "# Evidence Map",
+                "",
+                "## Strongest Scholarly Leads",
+                "",
+                markdown_list([source.get("title", "Untitled") for source in peer_reviewed[:8]]).rstrip(),
+                "",
+                "## Preprints And Early Signals",
+                "",
+                markdown_list([source.get("title", "Untitled") for source in preprints[:8]]).rstrip(),
+                "",
+                "## Evidence Gaps",
+                "",
+                "- Read abstracts and full text before using individual claims.",
+                "- Check whether key papers have replications, critiques, or newer reviews.",
+                "- Add domain-specific databases when OpenAlex is too broad.",
+                "",
+                "## Next Questions",
+                "",
+                markdown_list(
+                    [
+                        f"Which peer-reviewed sources most directly answer: {topic}?",
+                        "Are there recent review papers or meta-analyses?",
+                        "Which claims are supported by primary evidence versus citation popularity?",
+                    ]
+                ).rstrip(),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    excluded_sources_path.write_text(
+        "\n".join(
+            [
+                "# Excluded Sources",
+                "",
+                "- General web pages were not searched in this workflow.",
+                "- Blogs, social posts, SEO pages, and forum comments are excluded unless Shawn supplies them for context.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return {
+        "source_table_path": str(source_table_path),
+        "papers_json_path": str(papers_json_path),
+        "search_strategy_path": str(search_strategy_path),
+        "evidence_map_path": str(evidence_map_path),
+        "excluded_sources_path": str(excluded_sources_path),
+    }
+
+
+def evaluate_literature_scan(eval_def: dict[str, Any], artifact: dict[str, Any]) -> dict[str, Any]:
+    criteria_results = []
+    source_table = Path(artifact.get("source_table_path") or "")
+    papers_json = Path(artifact.get("papers_json_path") or "")
+    search_strategy = Path(artifact.get("search_strategy_path") or "")
+    evidence_map = Path(artifact.get("evidence_map_path") or "")
+    source_text = source_table.read_text(encoding="utf-8") if source_table.is_file() else ""
+    strategy_text = search_strategy.read_text(encoding="utf-8") if search_strategy.is_file() else ""
+    evidence_text = evidence_map.read_text(encoding="utf-8") if evidence_map.is_file() else ""
+    sources = artifact.get("sources", [])
+
+    for criterion in eval_def.get("criteria", []):
+        criterion_id = criterion["id"]
+        passed = False
+        evidence = "not evaluated"
+
+        if criterion_id == "search-strategy":
+            passed = search_strategy.is_file() and "## Limitations" in strategy_text and bool(artifact.get("search_mode"))
+            evidence = f"search_strategy_path={search_strategy}"
+        elif criterion_id == "scholarly-sources":
+            passed = papers_json.is_file() and any(source.get("title") and (source.get("doi") or source.get("url")) for source in sources)
+            evidence = f"sources_count={len(sources)}"
+        elif criterion_id == "source-tiering":
+            tiers = {source.get("evidence_tier") for source in sources}
+            passed = bool(tiers - {None, "", "unclassified"}) and "Tier" in source_text
+            evidence = f"tiers={sorted(str(tier) for tier in tiers if tier)}"
+        elif criterion_id == "evidence-map":
+            passed = evidence_map.is_file() and "## Evidence Gaps" in evidence_text and "## Next Questions" in evidence_text
+            evidence = f"evidence_map_path={evidence_map}"
+        elif criterion_id == "limitations":
+            passed = "not a comprehensive systematic review" in strategy_text and "heuristic" in strategy_text
+            evidence = "search limitations are stated"
+        elif criterion_id == "next-questions":
+            passed = evidence_text.count("?") >= 2
+            evidence = "evidence map includes follow-up questions"
+
+        criteria_results.append(criterion_result(criterion, passed, evidence))
+
+    return scorecard_result(eval_def, criteria_results)
+
+
+def run_literature_scan(args: argparse.Namespace) -> int:
+    eval_id = args.eval or "literature-scan"
+    eval_def = load_json(EVALS_DIR / f"{eval_id}.json")
+    run_dir = create_run_dir("literature-scan")
+    append_action(run_dir, {"event": "run-created", "run_dir": str(run_dir)})
+
+    if args.fixture:
+        sources, search_meta = load_literature_fixture(args.fixture)
+    else:
+        sources, search_meta = search_openalex(args.topic, args.limit)
+    sources = sources[: args.limit]
+    append_action(
+        run_dir,
+        {"event": "literature-sources-loaded", "mode": search_meta.get("mode"), "count": len(sources)},
+    )
+
+    artifact_paths = write_literature_scan_artifacts(
+        run_dir,
+        args.topic,
+        args.domain,
+        sources,
+        search_meta,
+        args.limit,
+    )
+    request = {
+        "workflow": "literature-scan",
+        "eval": eval_id,
+        "topic": args.topic,
+        "domain": args.domain,
+        "limit": args.limit,
+        "fixture": args.fixture,
+        "search_mode": search_meta.get("mode"),
+    }
+    write_json(run_dir / "request.json", request)
+    (run_dir / "request.md").write_text(
+        "\n".join(
+            [
+                "# Run Request",
+                "",
+                "- Workflow: literature-scan",
+                f"- Eval: {eval_id}",
+                f"- Topic: {args.topic}",
+                f"- Domain: {args.domain}",
+                f"- Limit: {args.limit}",
+                f"- Search mode: {search_meta.get('mode')}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    artifact: dict[str, Any] = {
+        **artifact_paths,
+        "topic": args.topic,
+        "domain": args.domain,
+        "limit": args.limit,
+        "search_mode": search_meta.get("mode"),
+        "source_database": search_meta.get("database", "fixture"),
+        "sources_count": len(sources),
+        "sources": sources,
+    }
+    write_json(run_dir / "artifacts.json", artifact)
+    eval_result = evaluate_literature_scan(eval_def, artifact)
+    write_json(run_dir / "eval-result.json", eval_result)
+    write_run_summary(
+        run_dir,
+        "literature-scan",
+        eval_result,
+        [
+            f"- Topic: {args.topic}",
+            f"- Domain: {args.domain}",
+            f"- Search mode: {search_meta.get('mode')}",
+            f"- Sources found: {len(sources)}",
+            f"- Source table: `{artifact_paths['source_table_path']}`",
+            f"- Evidence map: `{artifact_paths['evidence_map_path']}`",
+        ],
+    )
+
+    print(json.dumps({"run_dir": str(run_dir), "passed": eval_result["passed"]}, indent=2))
+    return 0 if eval_result["passed"] else 2
 
 
 def build_research_brief(topic: str, audience: str, context_notes: list[str]) -> dict[str, Any]:
@@ -1626,6 +1956,7 @@ def main() -> int:
             "self-improvement-loop",
             "patch-proposal",
             "research-brief",
+            "literature-scan",
         ],
     )
     run_parser.add_argument("--path", help="Folder path to analyze")
@@ -1652,6 +1983,9 @@ def main() -> int:
     run_parser.add_argument("--topic", help="Topic for research-brief")
     run_parser.add_argument("--audience", default="Shawn", help="Audience for research-brief")
     run_parser.add_argument("--context", help="Optional newline-separated context notes for research-brief")
+    run_parser.add_argument("--domain", default="general", help="Research domain for literature-scan")
+    run_parser.add_argument("--limit", type=int, default=8, help="Maximum sources for literature-scan")
+    run_parser.add_argument("--fixture", help="Local JSON fixture for literature-scan instead of live lookup")
 
     args = parser.parse_args()
     if args.command == "run" and args.workflow == "folder-analysis":
@@ -1686,6 +2020,10 @@ def main() -> int:
         if not args.topic:
             parser.error("research-brief requires --topic")
         return run_research_brief(args)
+    if args.command == "run" and args.workflow == "literature-scan":
+        if not args.topic:
+            parser.error("literature-scan requires --topic")
+        return run_literature_scan(args)
     parser.error("unsupported command")
     return 2
 

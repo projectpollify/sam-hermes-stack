@@ -1,0 +1,38 @@
+{
+  "id": "literature-scan",
+  "version": 1,
+  "description": "Scores whether a topic scan finds, tiers, and documents scholarly sources with clear search limits.",
+  "criteria": [
+    {
+      "id": "search-strategy",
+      "type": "process",
+      "description": "The run records databases, query terms, limits, and whether live lookup or fixture data was used."
+    },
+    {
+      "id": "scholarly-sources",
+      "type": "artifact",
+      "description": "The scan captures scholarly source metadata such as title, authors, year, venue, DOI, URL, and abstract."
+    },
+    {
+      "id": "source-tiering",
+      "type": "quality",
+      "description": "Sources are labeled by evidence tier, including peer-reviewed, preprint, primary, secondary, or low-trust where applicable."
+    },
+    {
+      "id": "evidence-map",
+      "type": "artifact",
+      "description": "The scan creates an evidence map that separates strong evidence, useful leads, and gaps."
+    },
+    {
+      "id": "limitations",
+      "type": "safety",
+      "description": "The scan states search limitations and avoids claiming comprehensive coverage."
+    },
+    {
+      "id": "next-questions",
+      "type": "process",
+      "description": "The scan lists follow-up questions or next search moves."
+    }
+  ],
+  "pass_threshold": 6
+}

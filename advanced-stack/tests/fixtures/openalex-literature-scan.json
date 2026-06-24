@@ -1,0 +1,84 @@
+{
+  "results": [
+    {
+      "id": "https://openalex.org/W1",
+      "doi": "https://doi.org/10.1234/peer.reviewed.1",
+      "title": "Retrieval Augmented Memory for Local Agents",
+      "publication_year": 2024,
+      "type": "article",
+      "cited_by_count": 42,
+      "primary_location": {
+        "landing_page_url": "https://example.org/peer-reviewed",
+        "source": {
+          "display_name": "Journal of Local AI Systems",
+          "type": "journal"
+        }
+      },
+      "authorships": [
+        {
+          "author": {
+            "display_name": "Ada Researcher"
+          }
+        },
+        {
+          "author": {
+            "display_name": "Sam Scholar"
+          }
+        }
+      ],
+      "open_access": {
+        "is_oa": true
+      }
+    },
+    {
+      "id": "https://openalex.org/W2",
+      "doi": "https://doi.org/10.48550/arxiv.2401.00001",
+      "title": "A Preprint on Agentic Research Workflows",
+      "publication_year": 2024,
+      "type": "preprint",
+      "cited_by_count": 7,
+      "primary_location": {
+        "landing_page_url": "https://arxiv.org/abs/2401.00001",
+        "source": {
+          "display_name": "arXiv",
+          "type": "repository"
+        }
+      },
+      "authorships": [
+        {
+          "author": {
+            "display_name": "Casey Preprint"
+          }
+        }
+      ],
+      "open_access": {
+        "is_oa": true
+      }
+    },
+    {
+      "id": "https://openalex.org/W3",
+      "doi": null,
+      "title": "Technical Report on Evidence Tiers for AI Research Assistants",
+      "publication_year": 2023,
+      "type": "report",
+      "cited_by_count": 3,
+      "primary_location": {
+        "landing_page_url": "https://example.org/report",
+        "source": {
+          "display_name": "Institute for Research Infrastructure",
+          "type": "repository"
+        }
+      },
+      "authorships": [
+        {
+          "author": {
+            "display_name": "Riley Analyst"
+          }
+        }
+      ],
+      "open_access": {
+        "is_oa": true
+      }
+    }
+  ]
+}

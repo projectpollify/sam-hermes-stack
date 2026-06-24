@@ -100,6 +100,7 @@ It can:
 - analyze approved folders
 - create Markdown and PDF files
 - create structured research briefs
+- create tiered scholarly literature scans
 - curate proposed GBrain notes
 - score outputs against local evals
 - create self-improvement proposals

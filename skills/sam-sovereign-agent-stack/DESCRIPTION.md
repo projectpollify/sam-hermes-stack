@@ -9,5 +9,6 @@ This category is for the infrastructure stack that does not belong in beginner-f
 - scoped folder and document analysis
 - Markdown/PDF artifact creation
 - structured research briefs
+- scholarly literature scans
 - local evaluation harnesses
 - gated self-improvement experiments

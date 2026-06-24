@@ -13,6 +13,7 @@ STACK_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = STACK_ROOT.parent
 RUNNER = STACK_ROOT / "bin" / "sam-runner"
 RUNS_DIR = STACK_ROOT / "runs"
+FIXTURES_DIR = STACK_ROOT / "tests" / "fixtures"
 
 
 class RunnerResult:
@@ -237,6 +238,41 @@ class SamRunnerRegressionTests(unittest.TestCase):
         self.assertEqual(artifacts["context_notes_count"], 2)
         self.assertIn("GBrain is installed for Hermes", brief)
         self.assertIn("ModernClaw should stay beginner-facing", brief)
+
+    def test_literature_scan_uses_fixture_and_tiers_sources(self) -> None:
+        result = self.run_runner(
+            "run",
+            "literature-scan",
+            "--topic",
+            "local-first AI memory systems",
+            "--domain",
+            "computer science",
+            "--fixture",
+            str(FIXTURES_DIR / "openalex-literature-scan.json"),
+            "--limit",
+            "3",
+            "--eval",
+            "literature-scan",
+        )
+
+        eval_result = result.read_json("eval-result.json")
+        artifacts = result.read_json("artifacts.json")
+        source_table = Path(artifacts["source_table_path"]).read_text(encoding="utf-8")
+        evidence_map = Path(artifacts["evidence_map_path"]).read_text(encoding="utf-8")
+        search_strategy = Path(artifacts["search_strategy_path"]).read_text(encoding="utf-8")
+        papers = json.loads(Path(artifacts["papers_json_path"]).read_text(encoding="utf-8"))
+        tiers = {source["evidence_tier"] for source in artifacts["sources"]}
+
+        self.assertTrue(eval_result["passed"])
+        self.assertEqual(eval_result["score"], eval_result["max_score"])
+        self.assertEqual(artifacts["search_mode"], "fixture")
+        self.assertEqual(artifacts["sources_count"], 3)
+        self.assertIn("peer-reviewed", tiers)
+        self.assertIn("preprint", tiers)
+        self.assertIn("Retrieval Augmented Memory for Local Agents", source_table)
+        self.assertIn("## Evidence Gaps", evidence_map)
+        self.assertIn("not a comprehensive systematic review", search_strategy)
+        self.assertEqual(len(papers["sources"]), 3)
 
     @unittest.skipIf(
         os.environ.get("SAM_RUNNER_SKIP_SELF_IMPROVEMENT_TEST") == "1",

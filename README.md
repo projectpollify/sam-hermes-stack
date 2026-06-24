@@ -48,6 +48,12 @@ sam-runner run research-brief \
   --topic "GBrain, OpenSkills, Eureka, and Karpathy-style self-improvement loops" \
   --audience "Shawn" \
   --eval research-brief
+
+sam-runner run literature-scan \
+  --topic "local-first AI memory systems" \
+  --domain "computer science" \
+  --limit 8 \
+  --eval literature-scan
 ```
 
 To evaluate a specific patch in an isolated worktree:
@@ -65,6 +71,8 @@ This records baseline and candidate results, but it does not merge or push.
 `patch-proposal` writes a run folder with `proposal.md`, `risk-review.md`, `recommended-test-command.md`, and `candidate.patch` when the proposal matches a supported deterministic patch generator.
 
 `research-brief` is the first non-code workflow. It writes `brief.md`, `source-notes.md`, and `open-questions.md`, then scores the brief against `research-brief.json`.
+
+`literature-scan` is the first source-discovery workflow. It uses OpenAlex or a local fixture to create `source-table.md`, `papers.json`, `search-strategy.md`, `evidence-map.md`, and `excluded-sources.md`.
 
 ## Regression Tests
 

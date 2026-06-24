@@ -105,7 +105,7 @@ Recommended files:
 
 ## Near-Term Implementation
 
-The current scaffold includes working runner slices for `folder-analysis`, `markdown-pdf-export`, `gbrain-curator`, `self-improvement-loop`, `patch-proposal`, and `research-brief`.
+The current scaffold includes working runner slices for `folder-analysis`, `markdown-pdf-export`, `gbrain-curator`, `self-improvement-loop`, `patch-proposal`, `research-brief`, and `literature-scan`.
 
 Use:
 
@@ -139,6 +139,12 @@ Use:
   --topic "GBrain, OpenSkills, Eureka, and Karpathy-style self-improvement loops" \
   --audience "Shawn" \
   --eval research-brief
+
+~/.hermes/profiles/sam/advanced-stack/bin/sam-runner run literature-scan \
+  --topic "local-first AI memory systems" \
+  --domain "computer science" \
+  --limit 8 \
+  --eval literature-scan
 ```
 
 To evaluate a bounded patch in an isolated candidate worktree:
@@ -157,6 +163,8 @@ The worktree mode records baseline and candidate test results, but it does not m
 
 `research-brief` is the first non-code workflow. It creates `brief.md`, `source-notes.md`, `open-questions.md`, and a scorecard without claiming external verification.
 
+`literature-scan` is the first source-discovery workflow. It creates a source table, papers JSON, search strategy, evidence map, excluded-source notes, and a scorecard. Live lookup currently uses OpenAlex; PubMed, Crossref, Semantic Scholar, and arXiv are planned follow-on connectors.
+
 The runner loads the policy, creates a run directory, executes the workflow, writes logs and artifacts, and emits an eval result.
 
 `gbrain-curator` searches first, creates a proposed note, scans for configured sensitive text patterns, and writes only when `--write` is explicitly supplied.
@@ -170,6 +178,6 @@ Regression tests:
 
 `test-runner` is the full user-facing suite. `test-runner-baseline` is the non-recursive baseline suite used inside self-improvement proposal runs; it skips the self-improvement test so a proposal cannot call itself indefinitely.
 
-The regression coverage includes allowed and denied folder analysis, Markdown export, denied sensitive source reads, GBrain dry-run, sensitive GBrain write blocking, proposal-only self-improvement behavior, scorecard fields, guarded worktree patch evaluation, generated patch proposal evaluation, and research brief generation.
+The regression coverage includes allowed and denied folder analysis, Markdown export, denied sensitive source reads, GBrain dry-run, sensitive GBrain write blocking, proposal-only self-improvement behavior, scorecard fields, guarded worktree patch evaluation, generated patch proposal evaluation, research brief generation, and fixture-backed literature scanning.
 
 Next build target: add opt-in GBrain write tests or improve dynamic scorecard proposals.
