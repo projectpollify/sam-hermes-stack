@@ -325,6 +325,37 @@ class SamRunnerRegressionTests(unittest.TestCase):
         self.assertIn("Crossref attempts: 2", search_strategy)
         self.assertEqual(enrichment["crossref"]["mode"], "fixture")
 
+    def test_literature_scan_uses_pubmed_fixture(self) -> None:
+        result = self.run_runner(
+            "run",
+            "literature-scan",
+            "--topic",
+            "machine learning clinical decision support",
+            "--domain",
+            "biomedical",
+            "--database",
+            "pubmed",
+            "--fixture",
+            str(FIXTURES_DIR / "pubmed-literature-scan.json"),
+            "--limit",
+            "2",
+            "--eval",
+            "literature-scan",
+        )
+
+        eval_result = result.read_json("eval-result.json")
+        artifacts = result.read_json("artifacts.json")
+        source_table = Path(artifacts["source_table_path"]).read_text(encoding="utf-8")
+        search_strategy = Path(artifacts["search_strategy_path"]).read_text(encoding="utf-8")
+        papers = json.loads(Path(artifacts["papers_json_path"]).read_text(encoding="utf-8"))
+
+        self.assertTrue(eval_result["passed"])
+        self.assertEqual(artifacts["source_database"], "PubMed")
+        self.assertEqual(artifacts["sources_count"], 2)
+        self.assertIn("31539636", papers["sources"][0]["pmid"])
+        self.assertIn("Machine learning for clinical decision support", source_table)
+        self.assertIn("Database: PubMed", search_strategy)
+
     @unittest.skipIf(
         os.environ.get("SAM_RUNNER_SKIP_SELF_IMPROVEMENT_TEST") == "1",
         "skip recursive self-improvement baseline",

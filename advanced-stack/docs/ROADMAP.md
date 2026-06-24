@@ -30,7 +30,7 @@ Last updated: 2026-06-24
 - [x] Add `markdown-pdf-export` workflow support.
 - [x] Add `gbrain-curator` workflow support.
 - [x] Add `research-brief` workflow support.
-- [x] Add `literature-scan` workflow support with OpenAlex lookup and optional Crossref enrichment.
+- [x] Add `literature-scan` workflow support with OpenAlex, PubMed, and optional Crossref enrichment.
 - [x] Add `patch-proposal` workflow support.
 - [x] Add guarded self-improvement worktree evaluation.
 - [x] Add dry-run-first run folder cleanup.
@@ -66,7 +66,7 @@ Last updated: 2026-06-24
 - [x] Prefer peer-reviewed source tiers where available.
 - [x] Record search strategy, source table, evidence map, limitations, and follow-up questions.
 - [x] Add optional Crossref DOI metadata enrichment.
-- [ ] Add PubMed/NCBI connector for biomedical topics.
+- [x] Add PubMed/NCBI connector for biomedical topics.
 - [ ] Add Semantic Scholar connector for citation context.
 
 ## Decisions

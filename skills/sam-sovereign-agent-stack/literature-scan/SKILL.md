@@ -20,6 +20,17 @@ sam-runner run literature-scan \
   --eval literature-scan
 ```
 
+Live PubMed scan:
+
+```bash
+sam-runner run literature-scan \
+  --topic "machine learning clinical decision support" \
+  --domain "biomedical" \
+  --database pubmed \
+  --limit 8 \
+  --eval literature-scan
+```
+
 Fixture/offline scan:
 
 ```bash
@@ -55,13 +66,13 @@ Prefer sources in this order:
 ## Current Connectors
 
 - OpenAlex live lookup is implemented.
+- PubMed/NCBI live lookup is implemented for biomedical and health topics.
 - Crossref DOI enrichment is implemented as an optional pass.
-- Local OpenAlex-style JSON fixtures are supported for testing and offline scans.
+- Local normalized JSON fixtures are supported for testing and offline scans.
 - Local Crossref fixtures are supported for deterministic enrichment tests.
 
 ## Planned Connectors
 
-- PubMed/NCBI for biomedical and health topics.
 - Semantic Scholar for citation graph context.
 - arXiv for preprints in computer science, math, physics, and related fields.
 
@@ -70,6 +81,8 @@ Prefer sources in this order:
 - Do not claim the scan is comprehensive.
 - Clearly separate peer-reviewed sources from preprints.
 - State search limits and database coverage limits.
+- Use PubMed for biomedical, clinical, health, and life-science topics.
+- For frequent PubMed/NCBI scans, set `SAM_RUNNER_NCBI_EMAIL` in the shell environment.
 - Use `research-brief` after the scan to synthesize findings for Shawn.
 - Treat Crossref as metadata enrichment, not proof of study quality.
 

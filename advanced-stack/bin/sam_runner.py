@@ -913,7 +913,12 @@ def load_literature_fixture(path_text: str) -> tuple[list[dict[str, Any]], dict[
         works = [normalize_openalex_work(work) for work in payload.get("results", [])]
     else:
         works = payload.get("sources", [])
-    return works, {"mode": "fixture", "fixture_path": str(fixture_path)}
+    return works, {
+        "mode": "fixture",
+        "fixture_path": str(fixture_path),
+        "database": payload.get("database", "fixture"),
+        "query": payload.get("query"),
+    }
 
 
 def search_openalex(topic: str, limit: int) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -928,6 +933,104 @@ def search_openalex(topic: str, limit: int) -> tuple[list[dict[str, Any]], dict[
     payload = fetch_json_url(url)
     works = [normalize_openalex_work(work) for work in payload.get("results", [])]
     return works, {"mode": "live", "database": "OpenAlex", "url": url}
+
+
+def ncbi_common_params() -> dict[str, str]:
+    params = {"tool": "sam-hermes-stack"}
+    email = os.environ.get("SAM_RUNNER_NCBI_EMAIL")
+    if email:
+        params["email"] = email
+    return params
+
+
+def pubmed_year(value: str | None) -> int | None:
+    if not value:
+        return None
+    match = re.search(r"\b(19|20)\d{2}\b", value)
+    return int(match.group(0)) if match else None
+
+
+def pubmed_doi(summary: dict[str, Any]) -> str | None:
+    for article_id in summary.get("articleids", []):
+        if article_id.get("idtype") == "doi" and article_id.get("value"):
+            return str(article_id["value"])
+    elocation = summary.get("elocationid") or ""
+    match = re.search(r"10\.\S+", elocation)
+    return match.group(0).rstrip(".") if match else None
+
+
+def classify_pubmed_tier(summary: dict[str, Any]) -> str:
+    pubtypes = {str(item).lower() for item in summary.get("pubtype", [])}
+    if "preprint" in pubtypes:
+        return "preprint"
+    if pubtypes & {"journal article", "review", "clinical trial", "randomized controlled trial", "meta-analysis", "systematic review"}:
+        return "peer-reviewed"
+    if pubtypes & {"book", "book chapter"}:
+        return "secondary"
+    return "primary"
+
+
+def normalize_pubmed_summary(summary: dict[str, Any]) -> dict[str, Any]:
+    pmid = str(summary.get("uid") or "")
+    doi = pubmed_doi(summary)
+    authors = [str(author.get("name")) for author in summary.get("authors", []) if author.get("name")]
+    return {
+        "title": summary.get("title") or "Untitled",
+        "authors": authors,
+        "year": pubmed_year(summary.get("pubdate") or summary.get("sortpubdate")),
+        "venue": summary.get("fulljournalname") or summary.get("source"),
+        "source_type": "journal",
+        "work_type": ", ".join(summary.get("pubtype", [])),
+        "doi": doi,
+        "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" if pmid else doi,
+        "pmid": pmid,
+        "cited_by_count": 0,
+        "abstract": "Abstract available in PubMed." if "Has Abstract" in summary.get("attributes", []) else "",
+        "source_database": "PubMed",
+        "evidence_tier": classify_pubmed_tier(summary),
+        "is_open_access": False,
+    }
+
+
+def search_pubmed(topic: str, limit: int) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    base_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
+    common = ncbi_common_params()
+    search_params = {
+        **common,
+        "db": "pubmed",
+        "term": topic,
+        "retmax": str(max(1, min(limit, 25))),
+        "retmode": "json",
+        "sort": "relevance",
+    }
+    search_url = f"{base_url}esearch.fcgi?{urllib.parse.urlencode(search_params)}"
+    search_payload = fetch_json_url(search_url)
+    ids = search_payload.get("esearchresult", {}).get("idlist", [])
+    if not ids:
+        return [], {
+            "mode": "live",
+            "database": "PubMed",
+            "url": search_url,
+            "esearch_count": int(search_payload.get("esearchresult", {}).get("count", 0)),
+        }
+
+    summary_params = {
+        **common,
+        "db": "pubmed",
+        "id": ",".join(ids),
+        "retmode": "json",
+    }
+    summary_url = f"{base_url}esummary.fcgi?{urllib.parse.urlencode(summary_params)}"
+    summary_payload = fetch_json_url(summary_url)
+    result = summary_payload.get("result", {})
+    works = [normalize_pubmed_summary(result[uid]) for uid in result.get("uids", []) if isinstance(result.get(uid), dict)]
+    return works, {
+        "mode": "live",
+        "database": "PubMed",
+        "url": search_url,
+        "summary_url": summary_url,
+        "esearch_count": int(search_payload.get("esearchresult", {}).get("count", 0)),
+    }
 
 
 def normalize_doi(value: str | None) -> str | None:
@@ -1231,6 +1334,8 @@ def run_literature_scan(args: argparse.Namespace) -> int:
 
     if args.fixture:
         sources, search_meta = load_literature_fixture(args.fixture)
+    elif args.database == "pubmed":
+        sources, search_meta = search_pubmed(args.topic, args.limit)
     else:
         sources, search_meta = search_openalex(args.topic, args.limit)
     sources = sources[: args.limit]
@@ -1270,6 +1375,7 @@ def run_literature_scan(args: argparse.Namespace) -> int:
         "topic": args.topic,
         "domain": args.domain,
         "limit": args.limit,
+        "database": args.database,
         "fixture": args.fixture,
         "search_mode": search_meta.get("mode"),
         "enrich_crossref": args.enrich_crossref,
@@ -1285,6 +1391,7 @@ def run_literature_scan(args: argparse.Namespace) -> int:
                 f"- Eval: {eval_id}",
                 f"- Topic: {args.topic}",
                 f"- Domain: {args.domain}",
+                f"- Database: {search_meta.get('database', args.database)}",
                 f"- Limit: {args.limit}",
                 f"- Search mode: {search_meta.get('mode')}",
                 f"- Crossref enrichment: {args.enrich_crossref}",
@@ -1300,7 +1407,8 @@ def run_literature_scan(args: argparse.Namespace) -> int:
         "domain": args.domain,
         "limit": args.limit,
         "search_mode": search_meta.get("mode"),
-        "source_database": search_meta.get("database", "fixture"),
+        "source_database": search_meta.get("database", args.database),
+        "source_url": search_meta.get("url"),
         "sources_count": len(sources),
         "sources": sources,
         "crossref_requested": args.enrich_crossref,
@@ -2233,6 +2341,7 @@ def main() -> int:
     run_parser.add_argument("--context", help="Optional newline-separated context notes for research-brief")
     run_parser.add_argument("--domain", default="general", help="Research domain for literature-scan")
     run_parser.add_argument("--limit", type=int, default=8, help="Maximum sources for literature-scan")
+    run_parser.add_argument("--database", choices=["openalex", "pubmed"], default="openalex", help="Live database for literature-scan")
     run_parser.add_argument("--fixture", help="Local JSON fixture for literature-scan instead of live lookup")
     run_parser.add_argument("--enrich-crossref", action="store_true", help="Enrich DOI-bearing literature-scan sources with Crossref metadata")
     run_parser.add_argument("--crossref-fixture", help="Local Crossref JSON fixture for deterministic enrichment")

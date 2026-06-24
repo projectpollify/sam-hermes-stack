@@ -1,0 +1,46 @@
+{
+  "database": "PubMed",
+  "query": "machine learning clinical decision support",
+  "sources": [
+    {
+      "title": "Machine learning for clinical decision support in infectious diseases: a narrative review of current applications.",
+      "authors": [
+        "Peiffer-Smadja N",
+        "Rawson TM",
+        "Ahmad R",
+        "Holmes AH"
+      ],
+      "year": 2020,
+      "venue": "Clinical microbiology and infection : the official publication of the European Society of Clinical Microbiology and Infectious Diseases",
+      "source_type": "journal",
+      "work_type": "Journal Article, Review",
+      "doi": "10.1016/j.cmi.2019.09.009",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/31539636/",
+      "pmid": "31539636",
+      "cited_by_count": 0,
+      "abstract": "Abstract available in PubMed.",
+      "source_database": "PubMed",
+      "evidence_tier": "peer-reviewed",
+      "is_open_access": false
+    },
+    {
+      "title": "Clinical decision support systems using machine learning.",
+      "authors": [
+        "Example A",
+        "Example B"
+      ],
+      "year": 2018,
+      "venue": "Journal of internal medicine",
+      "source_type": "journal",
+      "work_type": "Journal Article",
+      "doi": "10.1111/joim.12835",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/30102808/",
+      "pmid": "30102808",
+      "cited_by_count": 0,
+      "abstract": "Abstract available in PubMed.",
+      "source_database": "PubMed",
+      "evidence_tier": "peer-reviewed",
+      "is_open_access": false
+    }
+  ]
+}

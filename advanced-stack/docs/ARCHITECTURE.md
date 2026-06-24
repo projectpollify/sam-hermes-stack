@@ -164,7 +164,7 @@ The worktree mode records baseline and candidate test results, but it does not m
 
 `research-brief` is the first non-code workflow. It creates `brief.md`, `source-notes.md`, `open-questions.md`, and a scorecard without claiming external verification.
 
-`literature-scan` is the first source-discovery workflow. It creates a source table, papers JSON, search strategy, evidence map, excluded-source notes, and a scorecard. Live lookup currently uses OpenAlex. Optional Crossref enrichment validates DOI metadata and adds publisher, container title, published date, and reference count when available. PubMed, Semantic Scholar, and arXiv are planned follow-on connectors.
+`literature-scan` is the first source-discovery workflow. It creates a source table, papers JSON, search strategy, evidence map, excluded-source notes, and a scorecard. Live lookup supports OpenAlex for broad scholarly search and PubMed for biomedical/health topics. Optional Crossref enrichment validates DOI metadata and adds publisher, container title, published date, and reference count when available. Semantic Scholar and arXiv are planned follow-on connectors.
 
 The runner loads the policy, creates a run directory, executes the workflow, writes logs and artifacts, and emits an eval result.
 
@@ -183,4 +183,4 @@ Regression tests:
 
 The regression coverage includes allowed and denied folder analysis, Markdown export, denied sensitive source reads, GBrain dry-run, sensitive GBrain write blocking, proposal-only self-improvement behavior, scorecard fields, guarded worktree patch evaluation, generated patch proposal evaluation, research brief generation, fixture-backed literature scanning, Crossref enrichment from fixtures, and run-retention cleanup behavior.
 
-Next build target: add PubMed/NCBI for biomedical topics or Semantic Scholar citation-context enrichment.
+Next build target: add Semantic Scholar citation-context enrichment.

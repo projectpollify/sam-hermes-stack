@@ -109,6 +109,13 @@ Current supported workflows:
   --enrich-crossref \
   --eval literature-scan
 
+~/.hermes/profiles/sam/advanced-stack/bin/sam-runner run literature-scan \
+  --topic "machine learning clinical decision support" \
+  --domain "biomedical" \
+  --database pubmed \
+  --limit 8 \
+  --eval literature-scan
+
 ~/.hermes/profiles/sam/advanced-stack/bin/sam-runner run patch-proposal \
   --target runner \
   --proposal "Improve markdown export error handling"
@@ -135,7 +142,7 @@ The runner can:
 - execute the `markdown-pdf-export` workflow
 - execute the `gbrain-curator` workflow
 - execute the `research-brief` workflow
-- execute the `literature-scan` workflow with optional Crossref enrichment
+- execute the `literature-scan` workflow with OpenAlex, PubMed, and optional Crossref enrichment
 - execute the `patch-proposal` workflow for supported deterministic patch families
 - execute the `self-improvement-loop` workflow in proposal-only or isolated worktree-evaluation mode
 - list or delete old run folders with `cleanup-runs`
@@ -148,6 +155,8 @@ The runner can:
 
 `gbrain-curator` defaults to dry-run. It only writes to GBrain when `--write` is explicitly supplied.
 
-`literature-scan` can run from live OpenAlex data or local fixtures. With `--enrich-crossref`, DOI-bearing sources are enriched with Crossref metadata while failures are logged without failing the whole scan.
+`literature-scan` can run from live OpenAlex or PubMed data, or from local fixtures. With `--enrich-crossref`, DOI-bearing sources are enriched with Crossref metadata while failures are logged without failing the whole scan.
 
-The next implementation step is to add PubMed/NCBI for biomedical topics or Semantic Scholar citation-context enrichment.
+For PubMed/NCBI usage, set `SAM_RUNNER_NCBI_EMAIL` in the shell environment when running frequent scans.
+
+The next implementation step is to add Semantic Scholar citation-context enrichment.
