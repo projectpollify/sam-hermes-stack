@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "updated": "2026-06-23",
+  "profile": "sam",
+  "allowed_read_roots": [
+    "~/Desktop/projects",
+    "~/gbrain",
+    "~/brain",
+    "~/.hermes/profiles/sam",
+    "~/.hermes/hermes-agent"
+  ],
+  "allowed_write_roots": [
+    "~/Desktop/projects",
+    "~/.hermes/profiles/sam/advanced-stack",
+    "~/.hermes/profiles/sam/notes",
+    "~/.hermes/profiles/sam/agoranet_exports"
+  ],
+  "allowed_skill_roots": [
+    "~/.hermes/profiles/sam/skills/sam-sovereign-agent-stack"
+  ],
+  "disallowed_path_patterns": [
+    "**/.ssh/**",
+    "**/*token*",
+    "**/*secret*",
+    "**/*credential*",
+    "**/google_token.json",
+    "**/auth.json",
+    "**/auth.lock"
+  ],
+  "safe_commands": [
+    "pwd",
+    "ls",
+    "find",
+    "rg",
+    "sed",
+    "cat",
+    "wc",
+    "git status",
+    "git diff",
+    "git log",
+    "gbrain list",
+    "gbrain search",
+    "gbrain get",
+    "gbrain query"
+  ],
+  "write_commands_requiring_log": [
+    "apply_patch",
+    "gbrain put",
+    "mkdir",
+    "python",
+    "node"
+  ],
+  "requires_human_approval": [
+    "git push",
+    "git reset --hard",
+    "rm -rf",
+    "deploy",
+    "release",
+    "publish",
+    "rotate credentials",
+    "delete user data",
+    "modify production systems",
+    "purchase services"
+  ],
+  "default_mode": "dry-run-for-risky-actions",
+  "notes": "This is the initial Sam advanced-stack policy. Treat it as a guardrail document until a runner enforces it automatically."
+}

@@ -1,0 +1,56 @@
+# Sam Advanced Stack Roadmap
+
+Last updated: 2026-06-23
+
+## Phase 1: Scaffold
+
+- [x] Keep ModernClaw beginner-focused.
+- [x] Keep Sam/Hermes as the advanced stack home.
+- [x] Add Sam-specific Hermes skills.
+- [x] Add Sam profile control-plane folders.
+- [x] Add initial permission policy.
+- [x] Add initial eval definitions.
+
+## Phase 2: Manual Operating Discipline
+
+- [ ] Use `gbrain-curator` for durable notes.
+- [ ] Use `folder-analysis` for project reviews.
+- [ ] Use `document-review` for PDFs, Markdown, transcripts, and notes.
+- [ ] Use `markdown-pdf-export` for shareable artifacts.
+- [ ] Write run summaries into `runs/` for important tasks.
+
+## Phase 3: Runner
+
+- [x] Build a small local runner for Sam profile workflows.
+- [x] Load `permissions/policy.json`.
+- [x] Create one run folder per workflow.
+- [x] Record commands and artifacts.
+- [x] Execute one eval definition.
+- [x] Print a concise pass/fail summary.
+- [x] Add `markdown-pdf-export` workflow support.
+- [x] Add `gbrain-curator` workflow support.
+- [x] Add a reusable test suite for runner behavior.
+
+## Phase 4: Evals
+
+- [x] Add folder-analysis regression tests with local fixtures.
+- [x] Add GBrain dry-run and sensitive-write-block tests.
+- [x] Add markdown artifact regression tests.
+- [x] Add permission-denial regression tests.
+- [x] Add safety checks for secrets and forbidden paths.
+- [ ] Add opt-in GBrain write regression test.
+- [ ] Add PDF export regression test to default suite or opt-in suite.
+
+## Phase 5: Gated Self-Improvement
+
+- [ ] Create temporary branch/worktree workflow.
+- [ ] Record baseline score.
+- [ ] Run eval suite after each change.
+- [ ] Keep only changes that improve score and pass safety checks.
+- [ ] Require Shawn approval before merge or release.
+
+## Decisions
+
+- ModernClaw should not absorb this stack as default product behavior.
+- GBrain remains core for Sam/Hermes, optional or absent for beginner ModernClaw.
+- Self-improvement must wait until evals are real enough to catch regressions.

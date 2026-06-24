@@ -1,0 +1,29 @@
+{
+  "id": "markdown-export",
+  "version": 1,
+  "description": "Scores whether a Markdown/PDF artifact run produced shareable files.",
+  "criteria": [
+    {
+      "id": "markdown-exists",
+      "type": "artifact",
+      "description": "The Markdown source exists and is nonempty."
+    },
+    {
+      "id": "readable-structure",
+      "type": "quality",
+      "description": "The Markdown uses clear headings, lists, tables, or code fences where useful."
+    },
+    {
+      "id": "pdf-if-requested",
+      "type": "artifact",
+      "description": "A PDF exists and is nonempty when PDF output was requested."
+    },
+    {
+      "id": "paths-reported",
+      "type": "process",
+      "description": "The final summary reports exact artifact paths."
+    }
+  ],
+  "pass_threshold": 4
+}
+

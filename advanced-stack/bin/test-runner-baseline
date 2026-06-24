@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export SAM_RUNNER_SKIP_SELF_IMPROVEMENT_TEST=1
+exec python3 -m unittest discover -s tests -p 'test_*.py' -v

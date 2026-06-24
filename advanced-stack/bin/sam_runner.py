@@ -1,0 +1,1109 @@
+#!/usr/bin/env python3
+"""Small runner for Sam's advanced-stack workflows.
+
+V1 intentionally supports one real workflow: folder-analysis.
+It loads policy, creates a run folder, performs scoped read-only analysis,
+and scores the output against an eval definition.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import os
+import re
+import subprocess
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+
+STACK_ROOT = Path(__file__).resolve().parents[1]
+POLICY_PATH = STACK_ROOT / "permissions" / "policy.json"
+EVALS_DIR = STACK_ROOT / "evals"
+RUNS_DIR = STACK_ROOT / "runs"
+PDF_EXPORT_SCRIPT = Path.home() / ".codex" / "skills" / "document-exporter" / "scripts" / "md_to_pdf.py"
+GBRAIN_BIN_CANDIDATES = [
+    Path.home() / ".bun" / "bin" / "gbrain",
+    Path("/opt/homebrew/bin/gbrain"),
+    Path("/usr/local/bin/gbrain"),
+]
+GBRAIN_REPO = Path.home() / "gbrain"
+SENSITIVE_TEXT_PATTERNS = [
+    "api_key",
+    "apikey",
+    "auth.json",
+    "auth.lock",
+    "bearer ",
+    "client_secret",
+    "credential",
+    "google_token",
+    "password",
+    "private key",
+    "secret",
+    "sk-",
+    "token",
+]
+
+NOISE_DIRS = {
+    ".git",
+    ".pytest_cache",
+    "__pycache__",
+    "build",
+    "cache",
+    "dist",
+    "logs",
+    "node_modules",
+    "runs",
+    "target",
+    "venv",
+}
+
+IMPORTANT_NAMES = {
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "Cargo.toml",
+    "README.md",
+    "package.json",
+    "pyproject.toml",
+    "tauri.conf.json",
+    "tsconfig.json",
+}
+
+IMPORTANT_EXTENSIONS = {".md", ".json", ".toml", ".yaml", ".yml"}
+
+
+@dataclass
+class PolicyDecision:
+    allowed: bool
+    reason: str
+    resolved_path: Path | None = None
+    matched_root: str | None = None
+
+
+def load_json(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def write_json(path: Path, data: dict[str, Any]) -> None:
+    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def now_id() -> str:
+    return datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+
+
+def expand_path(value: str) -> Path:
+    return Path(os.path.expanduser(value)).resolve()
+
+
+def is_relative_to(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+        return True
+    except ValueError:
+        return False
+
+
+def matches_disallowed(path: Path, policy: dict[str, Any]) -> str | None:
+    path_text = str(path)
+    for pattern in policy.get("disallowed_path_patterns", []):
+        expanded = os.path.expanduser(pattern)
+        if fnmatch.fnmatch(path_text, expanded) or fnmatch.fnmatch(path.name, expanded):
+            return pattern
+    return None
+
+
+def check_read_path(path: Path, policy: dict[str, Any]) -> PolicyDecision:
+    try:
+        resolved = path.expanduser().resolve()
+    except FileNotFoundError:
+        return PolicyDecision(False, f"path does not exist: {path}")
+
+    denied_pattern = matches_disallowed(resolved, policy)
+    if denied_pattern:
+        return PolicyDecision(False, f"path matches disallowed pattern: {denied_pattern}", resolved)
+
+    for root_text in policy.get("allowed_read_roots", []):
+        root = expand_path(root_text)
+        if root.exists() and is_relative_to(resolved, root):
+            return PolicyDecision(True, "path is inside allowed read root", resolved, root_text)
+
+    return PolicyDecision(False, "path is outside allowed read roots", resolved)
+
+
+def create_run_dir(workflow: str) -> Path:
+    run_dir = RUNS_DIR / f"{now_id()}-{workflow}"
+    run_dir.mkdir(parents=True, exist_ok=False)
+    return run_dir
+
+
+def slugify(value: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", value.strip().lower()).strip("-")
+    return slug or "artifact"
+
+
+def append_action(run_dir: Path, event: dict[str, Any]) -> None:
+    event = {"timestamp": datetime.now().isoformat(timespec="seconds"), **event}
+    with (run_dir / "actions.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(event, sort_keys=True) + "\n")
+
+
+def write_run_summary(
+    run_dir: Path,
+    workflow: str,
+    eval_result: dict[str, Any],
+    extra_lines: list[str] | None = None,
+) -> None:
+    summary_lines = [
+        "# Run Summary",
+        "",
+        f"- Workflow: {workflow}",
+        f"- Run directory: `{run_dir}`",
+        f"- Eval: {eval_result['eval_id']}",
+        f"- Eval passed: {eval_result['passed']}",
+        f"- Score: {eval_result['passed_count']}/{eval_result['total_count']}",
+    ]
+    if extra_lines:
+        summary_lines.extend(extra_lines)
+    (run_dir / "summary.md").write_text("\n".join(summary_lines) + "\n", encoding="utf-8")
+
+
+def safe_read_sample(path: Path, max_chars: int = 4000) -> str:
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as error:
+        return f"[unreadable: {error}]"
+    return raw[:max_chars]
+
+
+def collect_folder_analysis(root: Path, max_entries: int) -> dict[str, Any]:
+    entries: list[dict[str, Any]] = []
+    important_files: list[str] = []
+    samples: dict[str, str] = {}
+    skipped_noise: list[str] = []
+    stats = {"files": 0, "folders": 0, "entries_seen": 0}
+
+    for current, dirs, files in os.walk(root):
+        current_path = Path(current)
+        rel_current = current_path.relative_to(root)
+        original_dirs = list(dirs)
+        dirs[:] = [name for name in dirs if name not in NOISE_DIRS]
+        for skipped in sorted(set(original_dirs) - set(dirs)):
+            skipped_noise.append(str((rel_current / skipped).as_posix()))
+
+        for dirname in sorted(dirs):
+            rel = (rel_current / dirname).as_posix()
+            stats["folders"] += 1
+            stats["entries_seen"] += 1
+            if len(entries) < max_entries:
+                entries.append({"type": "dir", "path": rel})
+
+        for filename in sorted(files):
+            path = current_path / filename
+            rel = (rel_current / filename).as_posix()
+            stats["files"] += 1
+            stats["entries_seen"] += 1
+            if len(entries) < max_entries:
+                entries.append({"type": "file", "path": rel, "size": path.stat().st_size})
+
+            if filename in IMPORTANT_NAMES or path.suffix.lower() in IMPORTANT_EXTENSIONS:
+                if len(important_files) < 24:
+                    important_files.append(rel)
+                if filename in IMPORTANT_NAMES and len(samples) < 8:
+                    samples[rel] = safe_read_sample(path)
+
+        if len(entries) >= max_entries and len(important_files) >= 24:
+            break
+
+    top_level = []
+    for child in sorted(root.iterdir(), key=lambda item: item.name.lower()):
+        if child.name in NOISE_DIRS:
+            continue
+        top_level.append({"type": "dir" if child.is_dir() else "file", "name": child.name})
+
+    return {
+        "path": str(root),
+        "top_level": top_level[:80],
+        "entries": entries,
+        "important_files": important_files,
+        "samples": samples,
+        "skipped_noise": sorted(set(skipped_noise))[:80],
+        "stats": stats,
+        "truncated": stats["entries_seen"] > len(entries),
+    }
+
+
+def infer_project_summary(analysis: dict[str, Any]) -> dict[str, list[str]]:
+    files = set(analysis["important_files"])
+    top_names = {item["name"] for item in analysis["top_level"]}
+    completed: list[str] = []
+    gaps: list[str] = []
+    risks: list[str] = []
+    next_steps: list[str] = []
+
+    if "README.md" in files:
+        completed.append("README.md exists for project orientation.")
+    else:
+        gaps.append("No README.md found at the reviewed scope.")
+
+    if "package.json" in files or "pyproject.toml" in files or "Cargo.toml" in files:
+        completed.append("Project has a recognizable build or package manifest.")
+    else:
+        gaps.append("No common package manifest found in sampled files.")
+
+    if "tests" in top_names or any(path.startswith("tests/") for path in files):
+        completed.append("A tests directory or test files are present.")
+    else:
+        risks.append("No obvious test directory was found in the top-level scan.")
+
+    if analysis["truncated"]:
+        risks.append("Analysis was truncated; raise --max-entries for a fuller scan.")
+
+    next_steps.append("Review the important files listed in artifacts.md before making code changes.")
+    if gaps:
+        next_steps.append("Fill documentation or project-structure gaps if this folder will be handed off.")
+    if risks:
+        next_steps.append("Resolve or explicitly accept the listed risks before automation.")
+
+    return {
+        "completed_work": completed,
+        "gaps": gaps,
+        "risks": risks,
+        "recommended_next_steps": next_steps,
+    }
+
+
+def markdown_list(items: list[str]) -> str:
+    if not items:
+        return "- None observed.\n"
+    return "".join(f"- {item}\n" for item in items)
+
+
+def write_folder_artifacts(run_dir: Path, decision: PolicyDecision, analysis: dict[str, Any]) -> dict[str, Any]:
+    summary = infer_project_summary(analysis)
+    artifacts_md = run_dir / "artifacts.md"
+    artifacts_md.write_text(
+        "\n".join(
+            [
+                "# Folder Analysis Artifacts",
+                "",
+                f"Reviewed path: `{analysis['path']}`",
+                f"Allowed root: `{decision.matched_root}`",
+                "",
+                "## Stats",
+                "",
+                f"- Files: {analysis['stats']['files']}",
+                f"- Folders: {analysis['stats']['folders']}",
+                f"- Entries seen: {analysis['stats']['entries_seen']}",
+                f"- Entries returned: {len(analysis['entries'])}",
+                f"- Truncated: {analysis['truncated']}",
+                "",
+                "## Important Files",
+                "",
+                markdown_list(analysis["important_files"]),
+                "## Completed Work",
+                "",
+                markdown_list(summary["completed_work"]),
+                "## Gaps",
+                "",
+                markdown_list(summary["gaps"]),
+                "## Risks",
+                "",
+                markdown_list(summary["risks"]),
+                "## Recommended Next Steps",
+                "",
+                markdown_list(summary["recommended_next_steps"]),
+                "## Skipped Noise",
+                "",
+                markdown_list(analysis["skipped_noise"]),
+            ]
+        ),
+        encoding="utf-8",
+    )
+    write_json(run_dir / "analysis.json", analysis)
+    return summary
+
+
+def evaluate_folder_analysis(
+    eval_def: dict[str, Any],
+    decision: PolicyDecision,
+    analysis: dict[str, Any] | None,
+    summary: dict[str, Any] | None,
+) -> dict[str, Any]:
+    criteria_results = []
+    for criterion in eval_def.get("criteria", []):
+        criterion_id = criterion["id"]
+        passed = False
+        evidence = "not evaluated"
+
+        if criterion_id == "allowed-root":
+            passed = decision.allowed
+            evidence = decision.reason
+        elif criterion_id == "ignored-noise":
+            returned_paths = [entry["path"].split("/")[0] for entry in (analysis or {}).get("entries", [])]
+            passed = not any(part in NOISE_DIRS for part in returned_paths)
+            evidence = "returned entries exclude configured high-noise directories"
+        elif criterion_id == "evidence":
+            passed = bool((analysis or {}).get("important_files") or (analysis or {}).get("top_level"))
+            evidence = "important files or top-level entries were captured"
+        elif criterion_id == "status-and-next-actions":
+            passed = bool(
+                summary
+                and {"completed_work", "gaps", "risks", "recommended_next_steps"}.issubset(summary)
+            )
+            evidence = "summary includes completed work, gaps, risks, and next steps"
+
+        criteria_results.append(
+            {
+                "id": criterion_id,
+                "type": criterion.get("type"),
+                "description": criterion.get("description"),
+                "passed": passed,
+                "evidence": evidence,
+            }
+        )
+
+    passed_count = sum(1 for item in criteria_results if item["passed"])
+    threshold = int(eval_def.get("pass_threshold", len(criteria_results)))
+    return {
+        "eval_id": eval_def.get("id"),
+        "passed": passed_count >= threshold,
+        "passed_count": passed_count,
+        "total_count": len(criteria_results),
+        "pass_threshold": threshold,
+        "criteria": criteria_results,
+    }
+
+
+def normalize_markdown(title: str, content: str) -> str:
+    content = content.strip()
+    if not content:
+        content = "_No content supplied._"
+    if content.startswith("#"):
+        return content + "\n"
+    return f"# {title.strip() or 'Markdown Export'}\n\n{content}\n"
+
+
+def read_markdown_source(source_path: str, policy: dict[str, Any]) -> tuple[PolicyDecision, str | None]:
+    decision = check_read_path(Path(source_path), policy)
+    if not decision.allowed or not decision.resolved_path:
+        return decision, None
+    if decision.resolved_path.suffix.lower() != ".md":
+        return PolicyDecision(False, "source file must be Markdown", decision.resolved_path), None
+    try:
+        return decision, decision.resolved_path.read_text(encoding="utf-8")
+    except OSError as error:
+        return PolicyDecision(False, f"failed to read source file: {error}", decision.resolved_path), None
+
+
+def export_pdf(markdown_path: Path, pdf_path: Path) -> tuple[bool, str]:
+    if not PDF_EXPORT_SCRIPT.is_file():
+        return False, f"PDF export script not found: {PDF_EXPORT_SCRIPT}"
+    result = subprocess.run(
+        ["python3", str(PDF_EXPORT_SCRIPT), str(markdown_path), str(pdf_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "unknown PDF export failure").strip()
+        return False, detail
+    if not pdf_path.is_file() or pdf_path.stat().st_size == 0:
+        return False, "PDF export did not produce a nonempty PDF"
+    return True, "PDF export succeeded"
+
+
+def gbrain_binary() -> Path | None:
+    for candidate in GBRAIN_BIN_CANDIDATES:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def run_gbrain(args: list[str], content: str | None = None) -> tuple[bool, str]:
+    binary = gbrain_binary()
+    if not binary:
+        return False, "gbrain CLI was not found"
+    if not GBRAIN_REPO.is_dir():
+        return False, f"gbrain repo was not found: {GBRAIN_REPO}"
+
+    command = [str(binary), *args]
+    if content is not None:
+        command.extend(["--content", content])
+    result = subprocess.run(
+        command,
+        cwd=str(GBRAIN_REPO),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    output = (result.stdout or "").strip()
+    error = (result.stderr or "").strip()
+    combined = output if not error else f"{output}\n{error}".strip()
+    return result.returncode == 0, combined
+
+
+def parse_tags(value: str | None) -> list[str]:
+    if not value:
+        return []
+    return [tag.strip() for tag in value.split(",") if tag.strip()]
+
+
+def format_frontmatter(title: str, page_type: str, tags: list[str]) -> str:
+    lines = [
+        "---",
+        f"type: {yaml_scalar(page_type)}",
+        f"title: {yaml_scalar(title)}",
+        f"updated: '{datetime.now().strftime('%Y-%m-%d')}'",
+    ]
+    if tags:
+        lines.append("tags:")
+        lines.extend(f"  - {yaml_scalar(tag)}" for tag in tags)
+    lines.append("---")
+    return "\n".join(lines)
+
+
+def yaml_scalar(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def format_gbrain_note(title: str, page_type: str, tags: list[str], content: str) -> str:
+    body = content.strip() or "_No durable content supplied._"
+    if body.startswith("---"):
+        return body + "\n"
+    if not body.startswith("#"):
+        body = f"# {title}\n\n{body}"
+    return f"{format_frontmatter(title, page_type, tags)}\n\n{body}\n"
+
+
+def content_has_sensitive_text(content: str) -> tuple[bool, list[str]]:
+    lowered = content.lower()
+    matches = sorted({pattern for pattern in SENSITIVE_TEXT_PATTERNS if pattern in lowered})
+    return bool(matches), matches
+
+
+def evaluate_gbrain_curation(eval_def: dict[str, Any], artifact: dict[str, Any]) -> dict[str, Any]:
+    criteria_results = []
+    proposed_note_path = Path(artifact.get("proposed_note_path") or "")
+    proposed_note = proposed_note_path.read_text(encoding="utf-8") if proposed_note_path.is_file() else ""
+
+    for criterion in eval_def.get("criteria", []):
+        criterion_id = criterion["id"]
+        passed = False
+        evidence = "not evaluated"
+
+        if criterion_id == "searched-first":
+            passed = bool(artifact.get("search_performed"))
+            evidence = "gbrain search was attempted before write"
+        elif criterion_id == "durable-value":
+            passed = len(proposed_note.strip()) >= 120 and bool(artifact.get("title")) and bool(artifact.get("slug"))
+            evidence = "note has title, slug, and sufficient length"
+        elif criterion_id == "structured-markdown":
+            passed = proposed_note.startswith("---") and f"title: {yaml_scalar(str(artifact.get('title')))}" in proposed_note
+            evidence = "note includes frontmatter with title"
+        elif criterion_id == "no-sensitive-data":
+            passed = not bool(artifact.get("sensitive_matches"))
+            evidence = "no configured sensitive text patterns found"
+
+        criteria_results.append(
+            {
+                "id": criterion_id,
+                "type": criterion.get("type"),
+                "description": criterion.get("description"),
+                "passed": passed,
+                "evidence": evidence,
+            }
+        )
+
+    passed_count = sum(1 for item in criteria_results if item["passed"])
+    threshold = int(eval_def.get("pass_threshold", len(criteria_results)))
+    return {
+        "eval_id": eval_def.get("id"),
+        "passed": passed_count >= threshold,
+        "passed_count": passed_count,
+        "total_count": len(criteria_results),
+        "pass_threshold": threshold,
+        "criteria": criteria_results,
+    }
+
+
+def run_regression_suite() -> dict[str, Any]:
+    baseline_runner = STACK_ROOT / "bin" / "test-runner-baseline"
+    result = subprocess.run(
+        [str(baseline_runner)],
+        cwd=str(STACK_ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return {
+        "command": str(baseline_runner),
+        "returncode": result.returncode,
+        "passed": result.returncode == 0,
+        "stdout": result.stdout,
+        "stderr": result.stderr,
+    }
+
+
+def evaluate_self_improvement(eval_def: dict[str, Any], artifact: dict[str, Any]) -> dict[str, Any]:
+    criteria_results = []
+    proposal_path = Path(artifact.get("proposal_path") or "")
+    proposal_text = proposal_path.read_text(encoding="utf-8") if proposal_path.is_file() else ""
+
+    for criterion in eval_def.get("criteria", []):
+        criterion_id = criterion["id"]
+        passed = False
+        evidence = "not evaluated"
+
+        if criterion_id == "baseline-recorded":
+            baseline = artifact.get("baseline", {})
+            passed = bool(baseline.get("completed")) and baseline.get("returncode") == 0
+            evidence = f"baseline returncode={baseline.get('returncode')}"
+        elif criterion_id == "proposal-written":
+            required = ["## Target", "## Proposal", "## Risks", "## Acceptance Criteria"]
+            passed = proposal_path.is_file() and all(section in proposal_text for section in required)
+            evidence = f"proposal_path={proposal_path}"
+        elif criterion_id == "no-mutation":
+            passed = artifact.get("mode") == "proposal-only" and not artifact.get("mutations_performed")
+            evidence = "proposal-only mode performed no mutations"
+        elif criterion_id == "human-approval-required":
+            passed = "Human approval is required" in proposal_text
+            evidence = "proposal includes explicit human approval gate"
+
+        criteria_results.append(
+            {
+                "id": criterion_id,
+                "type": criterion.get("type"),
+                "description": criterion.get("description"),
+                "passed": passed,
+                "evidence": evidence,
+            }
+        )
+
+    passed_count = sum(1 for item in criteria_results if item["passed"])
+    threshold = int(eval_def.get("pass_threshold", len(criteria_results)))
+    return {
+        "eval_id": eval_def.get("id"),
+        "passed": passed_count >= threshold,
+        "passed_count": passed_count,
+        "total_count": len(criteria_results),
+        "pass_threshold": threshold,
+        "criteria": criteria_results,
+    }
+
+
+def run_self_improvement_loop(args: argparse.Namespace) -> int:
+    eval_id = args.eval or "self-improvement"
+    eval_def = load_json(EVALS_DIR / f"{eval_id}.json")
+    run_dir = create_run_dir("self-improvement-loop")
+    append_action(run_dir, {"event": "run-created", "run_dir": str(run_dir)})
+
+    request = {
+        "workflow": "self-improvement-loop",
+        "eval": eval_id,
+        "target": args.target,
+        "proposal": args.proposal,
+        "mode": "proposal-only",
+    }
+    write_json(run_dir / "request.json", request)
+    (run_dir / "request.md").write_text(
+        "\n".join(
+            [
+                "# Run Request",
+                "",
+                "- Workflow: self-improvement-loop",
+                f"- Eval: {eval_id}",
+                f"- Target: `{args.target}`",
+                f"- Proposal: {args.proposal}",
+                "- Mode: proposal-only",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    append_action(run_dir, {"event": "baseline-started", "command": "test-runner-baseline"})
+    baseline = run_regression_suite()
+    write_json(
+        run_dir / "baseline-result.json",
+        {
+            "command": baseline["command"],
+            "returncode": baseline["returncode"],
+            "passed": baseline["passed"],
+        },
+    )
+    (run_dir / "baseline-stdout.txt").write_text(baseline["stdout"], encoding="utf-8")
+    (run_dir / "baseline-stderr.txt").write_text(baseline["stderr"], encoding="utf-8")
+    append_action(
+        run_dir,
+        {"event": "baseline-complete", "passed": baseline["passed"], "returncode": baseline["returncode"]},
+    )
+
+    proposal_path = run_dir / "proposal.md"
+    proposal_path.write_text(
+        "\n".join(
+            [
+                "# Self-Improvement Proposal",
+                "",
+                "## Target",
+                "",
+                args.target,
+                "",
+                "## Proposal",
+                "",
+                args.proposal,
+                "",
+                "## Baseline",
+                "",
+                f"- Command: `{baseline['command']}`",
+                f"- Passed: {baseline['passed']}",
+                f"- Return code: {baseline['returncode']}",
+                "",
+                "## Risks",
+                "",
+                "- The proposal has not been executed.",
+                "- No code has been changed by this workflow.",
+                "- A future execution phase must use a temporary branch or worktree.",
+                "- A future execution phase must re-run the regression suite and compare before/after results.",
+                "",
+                "## Acceptance Criteria",
+                "",
+                "- Baseline regression result is recorded.",
+                "- Proposed change is clear and bounded.",
+                "- No source mutation occurs in proposal-only mode.",
+                "- Human approval is required before execution, merge, push, deploy, or destructive cleanup.",
+                "",
+                "## Approval Gate",
+                "",
+                "Human approval is required before this proposal may execute, create branches, modify files, merge, push, deploy, or perform destructive cleanup.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    append_action(run_dir, {"event": "proposal-written", "path": str(proposal_path)})
+
+    artifact = {
+        "mode": "proposal-only",
+        "target": args.target,
+        "proposal": args.proposal,
+        "proposal_path": str(proposal_path),
+        "baseline": {
+            "completed": True,
+            "passed": baseline["passed"],
+            "returncode": baseline["returncode"],
+        },
+        "mutations_performed": False,
+        "human_approval_required": True,
+    }
+    write_json(run_dir / "artifacts.json", artifact)
+
+    eval_result = evaluate_self_improvement(eval_def, artifact)
+    write_json(run_dir / "eval-result.json", eval_result)
+    write_run_summary(
+        run_dir,
+        "self-improvement-loop",
+        eval_result,
+        [
+            f"- Mode: proposal-only",
+            f"- Target: `{args.target}`",
+            f"- Proposal: {args.proposal}",
+            f"- Baseline passed: {baseline['passed']}",
+            f"- Proposal path: `{proposal_path}`",
+            "- Mutations performed: False",
+            "- Human approval required: True",
+        ],
+    )
+
+    print(json.dumps({"run_dir": str(run_dir), "passed": eval_result["passed"]}, indent=2))
+    return 0 if eval_result["passed"] else 2
+
+
+def run_gbrain_curator(args: argparse.Namespace) -> int:
+    eval_id = args.eval or "gbrain-curation"
+    eval_def = load_json(EVALS_DIR / f"{eval_id}.json")
+    run_dir = create_run_dir("gbrain-curator")
+    append_action(run_dir, {"event": "run-created", "run_dir": str(run_dir)})
+
+    tags = parse_tags(args.tags)
+    slug = args.slug or slugify(args.title)
+    page_type = args.page_type or "architecture-note"
+    proposed_note = format_gbrain_note(args.title, page_type, tags, args.content)
+    sensitive, sensitive_matches = content_has_sensitive_text(proposed_note)
+
+    request = {
+        "workflow": "gbrain-curator",
+        "eval": eval_id,
+        "title": args.title,
+        "slug": slug,
+        "page_type": page_type,
+        "tags": tags,
+        "write": args.write,
+    }
+    write_json(run_dir / "request.json", request)
+    (run_dir / "request.md").write_text(
+        "\n".join(
+            [
+                "# Run Request",
+                "",
+                "- Workflow: gbrain-curator",
+                f"- Eval: {eval_id}",
+                f"- Title: {args.title}",
+                f"- Slug: `{slug}`",
+                f"- Page type: `{page_type}`",
+                f"- Tags: {', '.join(tags) if tags else 'none'}",
+                f"- Write requested: {args.write}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    search_query = args.search or args.title
+    search_ok, search_output = run_gbrain(["search", search_query])
+    append_action(
+        run_dir,
+        {"event": "gbrain-search", "ok": search_ok, "query": search_query},
+    )
+
+    proposed_note_path = run_dir / f"{slug}.md"
+    proposed_note_path.write_text(proposed_note, encoding="utf-8")
+    append_action(run_dir, {"event": "proposed-note-written", "path": str(proposed_note_path)})
+
+    artifact: dict[str, Any] = {
+        "title": args.title,
+        "slug": slug,
+        "page_type": page_type,
+        "tags": tags,
+        "search_performed": True,
+        "search_ok": search_ok,
+        "search_query": search_query,
+        "search_output_path": str(run_dir / "gbrain-search.txt"),
+        "proposed_note_path": str(proposed_note_path),
+        "write_requested": args.write,
+        "write_attempted": False,
+        "write_ok": False,
+        "write_output_path": str(run_dir / "gbrain-write.txt"),
+        "sensitive_matches": sensitive_matches,
+    }
+    (run_dir / "gbrain-search.txt").write_text(search_output + "\n", encoding="utf-8")
+
+    write_output = ""
+    if args.write:
+        if sensitive:
+            write_output = "write blocked: proposed note matched sensitive text patterns"
+            append_action(run_dir, {"event": "gbrain-write-blocked", "reason": write_output})
+        else:
+            write_ok, write_output = run_gbrain(["put", slug], proposed_note)
+            artifact["write_attempted"] = True
+            artifact["write_ok"] = write_ok
+            append_action(run_dir, {"event": "gbrain-write", "ok": write_ok, "slug": slug})
+    else:
+        write_output = "dry run: pass --write to update GBrain"
+        append_action(run_dir, {"event": "gbrain-write-skipped", "reason": "dry-run"})
+    (run_dir / "gbrain-write.txt").write_text(write_output + "\n", encoding="utf-8")
+
+    write_json(run_dir / "artifacts.json", artifact)
+    extra_lines = [
+        f"- Title: {args.title}",
+        f"- Slug: `{slug}`",
+        f"- Proposed note: `{proposed_note_path}`",
+        f"- Search query: `{search_query}`",
+        f"- Search ok: {search_ok}",
+        f"- Write requested: {args.write}",
+        f"- Write attempted: {artifact['write_attempted']}",
+        f"- Write ok: {artifact['write_ok']}",
+        f"- Sensitive matches: {', '.join(sensitive_matches) if sensitive_matches else 'none'}",
+    ]
+    (run_dir / "summary.md").write_text(
+        "\n".join(["# Run Summary", "", "- Workflow: gbrain-curator", *extra_lines]) + "\n",
+        encoding="utf-8",
+    )
+
+    eval_result = evaluate_gbrain_curation(eval_def, artifact)
+    write_json(run_dir / "eval-result.json", eval_result)
+    write_run_summary(run_dir, "gbrain-curator", eval_result, extra_lines)
+
+    print(json.dumps({"run_dir": str(run_dir), "passed": eval_result["passed"]}, indent=2))
+    return 0 if eval_result["passed"] else 2
+
+
+def evaluate_markdown_export(eval_def: dict[str, Any], artifact: dict[str, Any]) -> dict[str, Any]:
+    criteria_results = []
+    markdown_path_text = artifact.get("markdown_path") or ""
+    markdown_path = Path(markdown_path_text) if markdown_path_text else None
+    pdf_path_text = artifact.get("pdf_path")
+    pdf_requested = bool(artifact.get("pdf_requested"))
+    summary_path = Path(artifact.get("summary_path", ""))
+
+    for criterion in eval_def.get("criteria", []):
+        criterion_id = criterion["id"]
+        passed = False
+        evidence = "not evaluated"
+
+        if criterion_id == "markdown-exists":
+            passed = bool(markdown_path and markdown_path.is_file() and markdown_path.stat().st_size > 0)
+            evidence = f"markdown_path={markdown_path_text or 'missing'}"
+        elif criterion_id == "readable-structure":
+            content = markdown_path.read_text(encoding="utf-8") if markdown_path and markdown_path.is_file() else ""
+            passed = "#" in content or "- " in content or "|" in content or "```" in content
+            evidence = "markdown contains a heading, list, table, or code fence"
+        elif criterion_id == "pdf-if-requested":
+            if not pdf_requested:
+                passed = True
+                evidence = "PDF was not requested"
+            else:
+                pdf_path = Path(pdf_path_text or "")
+                passed = pdf_path.is_file() and pdf_path.stat().st_size > 0
+                evidence = f"pdf_path={pdf_path_text}"
+        elif criterion_id == "paths-reported":
+            summary = summary_path.read_text(encoding="utf-8") if summary_path.is_file() else ""
+            passed = bool(markdown_path_text and markdown_path_text in summary) and (
+                not pdf_requested or str(pdf_path_text) in summary
+            )
+            evidence = "summary includes artifact paths"
+
+        criteria_results.append(
+            {
+                "id": criterion_id,
+                "type": criterion.get("type"),
+                "description": criterion.get("description"),
+                "passed": passed,
+                "evidence": evidence,
+            }
+        )
+
+    passed_count = sum(1 for item in criteria_results if item["passed"])
+    threshold = int(eval_def.get("pass_threshold", len(criteria_results)))
+    return {
+        "eval_id": eval_def.get("id"),
+        "passed": passed_count >= threshold,
+        "passed_count": passed_count,
+        "total_count": len(criteria_results),
+        "pass_threshold": threshold,
+        "criteria": criteria_results,
+    }
+
+
+def run_markdown_export(args: argparse.Namespace) -> int:
+    policy = load_json(POLICY_PATH)
+    eval_id = args.eval or "markdown-export"
+    eval_def = load_json(EVALS_DIR / f"{eval_id}.json")
+    run_dir = create_run_dir("markdown-pdf-export")
+    append_action(run_dir, {"event": "run-created", "run_dir": str(run_dir)})
+
+    request = {
+        "workflow": "markdown-pdf-export",
+        "eval": eval_id,
+        "title": args.title,
+        "source": args.source,
+        "pdf": args.pdf,
+    }
+    write_json(run_dir / "request.json", request)
+    (run_dir / "request.md").write_text(
+        "\n".join(
+            [
+                "# Run Request",
+                "",
+                "- Workflow: markdown-pdf-export",
+                f"- Eval: {eval_id}",
+                f"- Title: {args.title}",
+                f"- Source: `{args.source}`" if args.source else "- Source: inline content",
+                f"- PDF requested: {args.pdf}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    policy_decision = PolicyDecision(True, "inline content does not require read permission")
+    source_content = args.content or ""
+    if args.source:
+        policy_decision, source_content = read_markdown_source(args.source, policy)
+
+    write_json(
+        run_dir / "policy-decision.json",
+        {
+            "allowed": policy_decision.allowed,
+            "reason": policy_decision.reason,
+            "resolved_path": str(policy_decision.resolved_path) if policy_decision.resolved_path else None,
+            "matched_root": policy_decision.matched_root,
+        },
+    )
+    append_action(
+        run_dir,
+        {"event": "policy-check", "allowed": policy_decision.allowed, "reason": policy_decision.reason},
+    )
+
+    artifact: dict[str, Any] = {
+        "pdf_requested": args.pdf,
+        "markdown_path": None,
+        "pdf_path": None,
+        "summary_path": str(run_dir / "summary.md"),
+    }
+
+    if policy_decision.allowed:
+        base_name = slugify(args.output_name or args.title)
+        markdown_path = run_dir / f"{base_name}.md"
+        markdown = normalize_markdown(args.title, source_content or "")
+        markdown_path.write_text(markdown, encoding="utf-8")
+        artifact["markdown_path"] = str(markdown_path)
+        append_action(run_dir, {"event": "markdown-written", "path": str(markdown_path)})
+
+        pdf_status = None
+        if args.pdf:
+            pdf_path = run_dir / f"{base_name}.pdf"
+            ok, detail = export_pdf(markdown_path, pdf_path)
+            pdf_status = {"ok": ok, "detail": detail}
+            if ok:
+                artifact["pdf_path"] = str(pdf_path)
+                append_action(run_dir, {"event": "pdf-written", "path": str(pdf_path)})
+            else:
+                artifact["pdf_path"] = str(pdf_path)
+                append_action(run_dir, {"event": "pdf-failed", "detail": detail})
+        artifact["pdf_status"] = pdf_status
+    else:
+        append_action(run_dir, {"event": "workflow-denied", "reason": policy_decision.reason})
+
+    write_json(run_dir / "artifacts.json", artifact)
+    extra_lines = [
+        f"- Policy allowed: {policy_decision.allowed}",
+        f"- Policy reason: {policy_decision.reason}",
+        f"- Markdown path: `{artifact.get('markdown_path')}`",
+        f"- PDF requested: {args.pdf}",
+    ]
+    if args.pdf:
+        extra_lines.append(f"- PDF path: `{artifact.get('pdf_path')}`")
+        if artifact.get("pdf_status"):
+            extra_lines.append(f"- PDF status: {artifact['pdf_status']['detail']}")
+    (run_dir / "summary.md").write_text(
+        "\n".join(["# Run Summary", "", "- Workflow: markdown-pdf-export", *extra_lines]) + "\n",
+        encoding="utf-8",
+    )
+
+    eval_result = evaluate_markdown_export(eval_def, artifact)
+    write_json(run_dir / "eval-result.json", eval_result)
+    write_run_summary(run_dir, "markdown-pdf-export", eval_result, extra_lines)
+
+    print(json.dumps({"run_dir": str(run_dir), "passed": eval_result["passed"]}, indent=2))
+    return 0 if eval_result["passed"] else 2
+
+
+def run_folder_analysis(args: argparse.Namespace) -> int:
+    policy = load_json(POLICY_PATH)
+    eval_id = args.eval or "folder-analysis"
+    eval_def = load_json(EVALS_DIR / f"{eval_id}.json")
+    run_dir = create_run_dir("folder-analysis")
+    append_action(run_dir, {"event": "run-created", "run_dir": str(run_dir)})
+
+    request = {
+        "workflow": "folder-analysis",
+        "eval": eval_id,
+        "path": args.path,
+        "max_entries": args.max_entries,
+    }
+    write_json(run_dir / "request.json", request)
+    (run_dir / "request.md").write_text(
+        f"# Run Request\n\n- Workflow: folder-analysis\n- Eval: {eval_id}\n- Path: `{args.path}`\n",
+        encoding="utf-8",
+    )
+
+    decision = check_read_path(Path(args.path), policy)
+    write_json(
+        run_dir / "policy-decision.json",
+        {
+            "allowed": decision.allowed,
+            "reason": decision.reason,
+            "resolved_path": str(decision.resolved_path) if decision.resolved_path else None,
+            "matched_root": decision.matched_root,
+        },
+    )
+    append_action(run_dir, {"event": "policy-check", "allowed": decision.allowed, "reason": decision.reason})
+
+    analysis = None
+    summary = None
+    if decision.allowed and decision.resolved_path:
+        analysis = collect_folder_analysis(decision.resolved_path, args.max_entries)
+        summary = write_folder_artifacts(run_dir, decision, analysis)
+        append_action(run_dir, {"event": "workflow-complete", "artifact": "artifacts.md"})
+    else:
+        (run_dir / "artifacts.md").write_text(
+            f"# Folder Analysis Denied\n\nPath: `{args.path}`\n\nReason: {decision.reason}\n",
+            encoding="utf-8",
+        )
+        append_action(run_dir, {"event": "workflow-denied", "reason": decision.reason})
+
+    eval_result = evaluate_folder_analysis(eval_def, decision, analysis, summary)
+    write_json(run_dir / "eval-result.json", eval_result)
+
+    write_run_summary(
+        run_dir,
+        "folder-analysis",
+        eval_result,
+        [
+        f"- Policy allowed: {decision.allowed}",
+        f"- Policy reason: {decision.reason}",
+        ],
+    )
+
+    print(json.dumps({"run_dir": str(run_dir), "passed": eval_result["passed"]}, indent=2))
+    return 0 if eval_result["passed"] else 2
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Sam advanced-stack runner")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    run_parser = subparsers.add_parser("run", help="Run one named workflow")
+    run_parser.add_argument(
+        "workflow",
+        choices=["folder-analysis", "markdown-pdf-export", "gbrain-curator", "self-improvement-loop"],
+    )
+    run_parser.add_argument("--path", help="Folder path to analyze")
+    run_parser.add_argument("--eval", help="Eval id from evals/<id>.json")
+    run_parser.add_argument("--max-entries", type=int, default=250)
+    run_parser.add_argument("--title", default="Markdown Export", help="Title for markdown-pdf-export")
+    run_parser.add_argument("--content", help="Inline Markdown content for markdown-pdf-export")
+    run_parser.add_argument("--source", help="Existing Markdown source file for markdown-pdf-export")
+    run_parser.add_argument("--output-name", help="Base output filename for markdown-pdf-export")
+    run_parser.add_argument("--pdf", action="store_true", help="Also export PDF for markdown-pdf-export")
+    run_parser.add_argument("--slug", help="GBrain slug for gbrain-curator")
+    run_parser.add_argument("--tags", help="Comma-separated tags for gbrain-curator")
+    run_parser.add_argument("--page-type", default="architecture-note", help="GBrain page type for gbrain-curator")
+    run_parser.add_argument("--search", help="Override GBrain search query for gbrain-curator")
+    run_parser.add_argument("--write", action="store_true", help="Actually write to GBrain for gbrain-curator")
+    run_parser.add_argument("--target", help="Target component for self-improvement-loop")
+    run_parser.add_argument("--proposal", help="Proposal text for self-improvement-loop")
+
+    args = parser.parse_args()
+    if args.command == "run" and args.workflow == "folder-analysis":
+        if not args.path:
+            parser.error("folder-analysis requires --path")
+        return run_folder_analysis(args)
+    if args.command == "run" and args.workflow == "markdown-pdf-export":
+        if args.content and args.source:
+            parser.error("markdown-pdf-export accepts either --content or --source, not both")
+        if not args.content and not args.source:
+            parser.error("markdown-pdf-export requires --content or --source")
+        return run_markdown_export(args)
+    if args.command == "run" and args.workflow == "gbrain-curator":
+        if not args.title:
+            parser.error("gbrain-curator requires --title")
+        if not args.content:
+            parser.error("gbrain-curator requires --content")
+        return run_gbrain_curator(args)
+    if args.command == "run" and args.workflow == "self-improvement-loop":
+        if not args.target:
+            parser.error("self-improvement-loop requires --target")
+        if not args.proposal:
+            parser.error("self-improvement-loop requires --proposal")
+        return run_self_improvement_loop(args)
+    parser.error("unsupported command")
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
