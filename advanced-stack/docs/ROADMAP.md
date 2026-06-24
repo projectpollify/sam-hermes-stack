@@ -1,6 +1,6 @@
 # Sam Advanced Stack Roadmap
 
-Last updated: 2026-06-23
+Last updated: 2026-06-24
 
 ## Phase 1: Scaffold
 
@@ -29,6 +29,10 @@ Last updated: 2026-06-23
 - [x] Print a concise pass/fail summary.
 - [x] Add `markdown-pdf-export` workflow support.
 - [x] Add `gbrain-curator` workflow support.
+- [x] Add `research-brief` workflow support.
+- [x] Add `literature-scan` workflow support with OpenAlex lookup and optional Crossref enrichment.
+- [x] Add `patch-proposal` workflow support.
+- [x] Add guarded self-improvement worktree evaluation.
 - [x] Add a reusable test suite for runner behavior.
 
 ## Phase 4: Evals
@@ -38,16 +42,30 @@ Last updated: 2026-06-23
 - [x] Add markdown artifact regression tests.
 - [x] Add permission-denial regression tests.
 - [x] Add safety checks for secrets and forbidden paths.
+- [x] Add research brief regression tests.
+- [x] Add literature scan and Crossref fixture regression tests.
+- [x] Add self-improvement worktree regression tests.
 - [ ] Add opt-in GBrain write regression test.
 - [ ] Add PDF export regression test to default suite or opt-in suite.
 
 ## Phase 5: Gated Self-Improvement
 
-- [ ] Create temporary branch/worktree workflow.
-- [ ] Record baseline score.
-- [ ] Run eval suite after each change.
-- [ ] Keep only changes that improve score and pass safety checks.
+- [x] Create temporary branch/worktree workflow.
+- [x] Record baseline score.
+- [x] Run eval suite after each change.
+- [x] Keep only changes that improve score and pass safety checks.
 - [ ] Require Shawn approval before merge or release.
+- [ ] Add richer proposal families beyond Markdown export error handling.
+
+## Phase 6: Research Helper
+
+- [x] Create structured research brief workflow.
+- [x] Create scholarly literature scan workflow.
+- [x] Prefer peer-reviewed source tiers where available.
+- [x] Record search strategy, source table, evidence map, limitations, and follow-up questions.
+- [x] Add optional Crossref DOI metadata enrichment.
+- [ ] Add PubMed/NCBI connector for biomedical topics.
+- [ ] Add Semantic Scholar connector for citation context.
 
 ## Decisions
 

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Small runner for Sam's advanced-stack workflows.
 
-V1 intentionally supports one real workflow: folder-analysis.
-It loads policy, creates a run folder, performs scoped read-only analysis,
-and scores the output against an eval definition.
+It loads policy where needed, creates run folders, writes artifacts and logs,
+and scores outputs against local eval definitions.
 """
 
 from __future__ import annotations

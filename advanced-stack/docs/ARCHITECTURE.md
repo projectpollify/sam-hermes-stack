@@ -179,6 +179,6 @@ Regression tests:
 
 `test-runner` is the full user-facing suite. `test-runner-baseline` is the non-recursive baseline suite used inside self-improvement proposal runs; it skips the self-improvement test so a proposal cannot call itself indefinitely.
 
-The regression coverage includes allowed and denied folder analysis, Markdown export, denied sensitive source reads, GBrain dry-run, sensitive GBrain write blocking, proposal-only self-improvement behavior, scorecard fields, guarded worktree patch evaluation, generated patch proposal evaluation, research brief generation, and fixture-backed literature scanning.
+The regression coverage includes allowed and denied folder analysis, Markdown export, denied sensitive source reads, GBrain dry-run, sensitive GBrain write blocking, proposal-only self-improvement behavior, scorecard fields, guarded worktree patch evaluation, generated patch proposal evaluation, research brief generation, fixture-backed literature scanning, and Crossref enrichment from fixtures.
 
-Next build target: add opt-in GBrain write tests or improve dynamic scorecard proposals.
+Next build target: add PubMed/NCBI for biomedical topics or Semantic Scholar citation-context enrichment.

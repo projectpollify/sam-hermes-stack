@@ -1,6 +1,6 @@
 # Sam Advanced Agent Stack
 
-Last updated: 2026-06-23
+Last updated: 2026-06-24
 
 This profile-owned workspace is the control plane for Sam's advanced local-agent infrastructure.
 
@@ -26,8 +26,11 @@ advanced-stack/
   evals/
     folder-analysis.json
     gbrain-curation.json
+    literature-scan.json
     markdown-export.json
     permission-denial.json
+    research-brief.json
+    self-improvement.json
   runs/
   logs/
 ```
@@ -51,7 +54,7 @@ The matching Hermes skills live at:
 
 ## Current Status
 
-This is a working first runner slice, not a full automation runtime.
+This is a working local runner stack, not a full autonomous runtime.
 
 The runner lives at:
 
@@ -93,6 +96,26 @@ Current supported workflows:
   --tags sam,hermes,gbrain \
   --content "# Sam Runner GBrain Note" \
   --eval gbrain-curation
+
+~/.hermes/profiles/sam/advanced-stack/bin/sam-runner run research-brief \
+  --topic "GBrain, OpenSkills, Eureka, and Karpathy-style self-improvement loops" \
+  --audience "Shawn" \
+  --eval research-brief
+
+~/.hermes/profiles/sam/advanced-stack/bin/sam-runner run literature-scan \
+  --topic "local-first AI memory systems" \
+  --domain "computer science" \
+  --limit 8 \
+  --enrich-crossref \
+  --eval literature-scan
+
+~/.hermes/profiles/sam/advanced-stack/bin/sam-runner run patch-proposal \
+  --target runner \
+  --proposal "Improve markdown export error handling"
+
+~/.hermes/profiles/sam/advanced-stack/bin/sam-runner run self-improvement-loop \
+  --target runner \
+  --proposal "Improve markdown export error handling"
 ```
 
 The runner can:
@@ -102,12 +125,19 @@ The runner can:
 - execute the `folder-analysis` workflow
 - execute the `markdown-pdf-export` workflow
 - execute the `gbrain-curator` workflow
-- execute the `self-improvement-loop` workflow in proposal-only mode
+- execute the `research-brief` workflow
+- execute the `literature-scan` workflow with optional Crossref enrichment
+- execute the `patch-proposal` workflow for supported deterministic patch families
+- execute the `self-improvement-loop` workflow in proposal-only or isolated worktree-evaluation mode
 - evaluate the result against `evals/folder-analysis.json`
 - evaluate Markdown/PDF artifacts against `evals/markdown-export.json`
 - evaluate GBrain note proposals against `evals/gbrain-curation.json`
+- evaluate research briefs against `evals/research-brief.json`
+- evaluate literature scans against `evals/literature-scan.json`
 - evaluate self-improvement proposals against `evals/self-improvement.json`
 
 `gbrain-curator` defaults to dry-run. It only writes to GBrain when `--write` is explicitly supplied.
 
-The next implementation step is to add opt-in GBrain write tests or expand the gated self-improvement design beyond proposal-only mode.
+`literature-scan` can run from live OpenAlex data or local fixtures. With `--enrich-crossref`, DOI-bearing sources are enriched with Crossref metadata while failures are logged without failing the whole scan.
+
+The next implementation step is to add PubMed/NCBI for biomedical topics or Semantic Scholar citation-context enrichment.
