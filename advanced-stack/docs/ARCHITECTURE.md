@@ -144,6 +144,7 @@ Use:
   --topic "local-first AI memory systems" \
   --domain "computer science" \
   --limit 8 \
+  --enrich-crossref \
   --eval literature-scan
 ```
 
@@ -163,7 +164,7 @@ The worktree mode records baseline and candidate test results, but it does not m
 
 `research-brief` is the first non-code workflow. It creates `brief.md`, `source-notes.md`, `open-questions.md`, and a scorecard without claiming external verification.
 
-`literature-scan` is the first source-discovery workflow. It creates a source table, papers JSON, search strategy, evidence map, excluded-source notes, and a scorecard. Live lookup currently uses OpenAlex; PubMed, Crossref, Semantic Scholar, and arXiv are planned follow-on connectors.
+`literature-scan` is the first source-discovery workflow. It creates a source table, papers JSON, search strategy, evidence map, excluded-source notes, and a scorecard. Live lookup currently uses OpenAlex. Optional Crossref enrichment validates DOI metadata and adds publisher, container title, published date, and reference count when available. PubMed, Semantic Scholar, and arXiv are planned follow-on connectors.
 
 The runner loads the policy, creates a run directory, executes the workflow, writes logs and artifacts, and emits an eval result.
 

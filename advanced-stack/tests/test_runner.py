@@ -274,6 +274,41 @@ class SamRunnerRegressionTests(unittest.TestCase):
         self.assertIn("not a comprehensive systematic review", search_strategy)
         self.assertEqual(len(papers["sources"]), 3)
 
+    def test_literature_scan_enriches_crossref_from_fixture(self) -> None:
+        result = self.run_runner(
+            "run",
+            "literature-scan",
+            "--topic",
+            "local-first AI memory systems",
+            "--domain",
+            "computer science",
+            "--fixture",
+            str(FIXTURES_DIR / "openalex-literature-scan.json"),
+            "--enrich-crossref",
+            "--crossref-fixture",
+            str(FIXTURES_DIR / "crossref-literature-scan.json"),
+            "--limit",
+            "3",
+            "--eval",
+            "literature-scan",
+        )
+
+        eval_result = result.read_json("eval-result.json")
+        artifacts = result.read_json("artifacts.json")
+        source_table = Path(artifacts["source_table_path"]).read_text(encoding="utf-8")
+        search_strategy = Path(artifacts["search_strategy_path"]).read_text(encoding="utf-8")
+        enrichment = json.loads(Path(artifacts["crossref_enrichment_path"]).read_text(encoding="utf-8"))
+
+        self.assertTrue(eval_result["passed"])
+        self.assertTrue(artifacts["crossref_requested"])
+        self.assertEqual(artifacts["crossref_attempts"], 2)
+        self.assertEqual(artifacts["crossref_successes"], 1)
+        self.assertEqual(artifacts["crossref_failures_count"], 1)
+        self.assertIn("Example Scholarly Press", source_table)
+        self.assertIn("37", source_table)
+        self.assertIn("Crossref attempts: 2", search_strategy)
+        self.assertEqual(enrichment["crossref"]["mode"], "fixture")
+
     @unittest.skipIf(
         os.environ.get("SAM_RUNNER_SKIP_SELF_IMPROVEMENT_TEST") == "1",
         "skip recursive self-improvement baseline",

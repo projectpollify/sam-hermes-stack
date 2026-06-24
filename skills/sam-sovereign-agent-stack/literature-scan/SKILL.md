@@ -16,6 +16,7 @@ sam-runner run literature-scan \
   --topic "local-first AI memory systems" \
   --domain "computer science" \
   --limit 8 \
+  --enrich-crossref \
   --eval literature-scan
 ```
 
@@ -36,6 +37,7 @@ sam-runner run literature-scan \
 - `search-strategy.md`
 - `evidence-map.md`
 - `excluded-sources.md`
+- `crossref-enrichment.json` when `--enrich-crossref` is used
 - `artifacts.json`
 - `eval-result.json`
 - `summary.md`
@@ -53,12 +55,13 @@ Prefer sources in this order:
 ## Current Connectors
 
 - OpenAlex live lookup is implemented.
+- Crossref DOI enrichment is implemented as an optional pass.
 - Local OpenAlex-style JSON fixtures are supported for testing and offline scans.
+- Local Crossref fixtures are supported for deterministic enrichment tests.
 
 ## Planned Connectors
 
 - PubMed/NCBI for biomedical and health topics.
-- Crossref for DOI metadata.
 - Semantic Scholar for citation graph context.
 - arXiv for preprints in computer science, math, physics, and related fields.
 
@@ -68,10 +71,12 @@ Prefer sources in this order:
 - Clearly separate peer-reviewed sources from preprints.
 - State search limits and database coverage limits.
 - Use `research-brief` after the scan to synthesize findings for Shawn.
+- Treat Crossref as metadata enrichment, not proof of study quality.
 
 ## Verification
 
 - `eval-result.json` passed `literature-scan`.
 - Source table includes source tiers.
 - Search strategy states limitations.
+- Crossref enrichment records successes and failures when requested.
 - Evidence map includes evidence gaps and next questions.

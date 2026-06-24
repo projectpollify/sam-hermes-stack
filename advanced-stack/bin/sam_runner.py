@@ -844,6 +844,119 @@ def search_openalex(topic: str, limit: int) -> tuple[list[dict[str, Any]], dict[
     return works, {"mode": "live", "database": "OpenAlex", "url": url}
 
 
+def normalize_doi(value: str | None) -> str | None:
+    if not value:
+        return None
+    doi = value.strip()
+    doi = re.sub(r"^https?://(dx\.)?doi\.org/", "", doi, flags=re.IGNORECASE)
+    return doi or None
+
+
+def normalize_crossref_message(message: dict[str, Any]) -> dict[str, Any]:
+    container = message.get("container-title") or []
+    published = message.get("published-print") or message.get("published-online") or message.get("published")
+    date_parts = published.get("date-parts", []) if isinstance(published, dict) else []
+    published_date = "-".join(str(part) for part in date_parts[0]) if date_parts else None
+    return {
+        "doi": message.get("DOI"),
+        "publisher": message.get("publisher"),
+        "container_title": container[0] if container else None,
+        "published_date": published_date,
+        "reference_count": message.get("reference-count"),
+        "type": message.get("type"),
+        "is_referenced_by_count": message.get("is-referenced-by-count"),
+        "title": (message.get("title") or [None])[0],
+    }
+
+
+def load_crossref_fixture(path_text: str) -> dict[str, dict[str, Any]]:
+    payload = load_json(Path(path_text).expanduser().resolve())
+    items = payload.get("items", payload.get("works", []))
+    by_doi: dict[str, dict[str, Any]] = {}
+    for item in items:
+        message = item.get("message", item)
+        doi = normalize_doi(message.get("DOI") or item.get("doi"))
+        if doi:
+            by_doi[doi.lower()] = normalize_crossref_message(message)
+    return by_doi
+
+
+def fetch_crossref_work(doi: str) -> dict[str, Any]:
+    encoded = urllib.parse.quote(doi, safe="")
+    payload = fetch_json_url(f"https://api.crossref.org/works/{encoded}")
+    return normalize_crossref_message(payload.get("message", {}))
+
+
+def enrich_sources_with_crossref(
+    sources: list[dict[str, Any]],
+    fixture_path: str | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    fixture = load_crossref_fixture(fixture_path) if fixture_path else None
+    mode = "fixture" if fixture is not None else "live"
+    enriched: list[dict[str, Any]] = []
+    attempts = 0
+    successes = 0
+    failures: list[dict[str, str]] = []
+
+    for source in sources:
+        updated = dict(source)
+        doi = normalize_doi(str(source.get("doi") or ""))
+        if not doi:
+            updated["crossref"] = None
+            enriched.append(updated)
+            continue
+
+        attempts += 1
+        try:
+            metadata = fixture.get(doi.lower()) if fixture is not None else fetch_crossref_work(doi)
+        except Exception as error:
+            metadata = None
+            failures.append({"doi": doi, "error": str(error)})
+
+        if metadata:
+            successes += 1
+            updated["crossref"] = metadata
+            if metadata.get("publisher"):
+                updated["publisher"] = metadata["publisher"]
+            if metadata.get("container_title"):
+                updated["crossref_container_title"] = metadata["container_title"]
+            if metadata.get("published_date"):
+                updated["crossref_published_date"] = metadata["published_date"]
+            if metadata.get("reference_count") is not None:
+                updated["reference_count"] = metadata["reference_count"]
+        else:
+            updated["crossref"] = None
+            if fixture is not None:
+                failures.append({"doi": doi, "error": "not found in fixture"})
+        enriched.append(updated)
+
+    return enriched, {
+        "enabled": True,
+        "mode": mode,
+        "attempts": attempts,
+        "successes": successes,
+        "failures": failures,
+        "fixture_path": str(Path(fixture_path).expanduser().resolve()) if fixture_path else None,
+    }
+
+
+def write_crossref_enrichment(run_dir: Path, crossref_meta: dict[str, Any], sources: list[dict[str, Any]]) -> str:
+    path = run_dir / "crossref-enrichment.json"
+    enriched = [
+        {
+            "title": source.get("title"),
+            "doi": source.get("doi"),
+            "crossref": source.get("crossref"),
+            "publisher": source.get("publisher"),
+            "reference_count": source.get("reference_count"),
+        }
+        for source in sources
+        if source.get("doi")
+    ]
+    write_json(path, {"crossref": crossref_meta, "sources": enriched})
+    return str(path)
+
+
 def write_literature_scan_artifacts(
     run_dir: Path,
     topic: str,
@@ -851,6 +964,7 @@ def write_literature_scan_artifacts(
     sources: list[dict[str, Any]],
     search_meta: dict[str, Any],
     limit: int,
+    crossref_meta: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     source_table_path = run_dir / "source-table.md"
     papers_json_path = run_dir / "papers.json"
@@ -861,22 +975,24 @@ def write_literature_scan_artifacts(
     table_lines = [
         "# Source Table",
         "",
-        "| Tier | Year | Title | Authors | Venue | DOI/URL | Cited By |",
-        "| --- | ---: | --- | --- | --- | --- | ---: |",
+        "| Tier | Year | Title | Authors | Venue | Publisher | DOI/URL | Cited By | References |",
+        "| --- | ---: | --- | --- | --- | --- | --- | ---: | ---: |",
     ]
     for source in sources:
         authors = ", ".join(source.get("authors", [])[:3])
         if len(source.get("authors", [])) > 3:
             authors += " et al."
         table_lines.append(
-            "| {tier} | {year} | {title} | {authors} | {venue} | {url} | {cited} |".format(
+            "| {tier} | {year} | {title} | {authors} | {venue} | {publisher} | {url} | {cited} | {references} |".format(
                 tier=source.get("evidence_tier") or "unclassified",
                 year=source.get("year") or "",
                 title=str(source.get("title") or "").replace("|", "\\|"),
                 authors=authors.replace("|", "\\|"),
-                venue=str(source.get("venue") or "").replace("|", "\\|"),
+                venue=str(source.get("crossref_container_title") or source.get("venue") or "").replace("|", "\\|"),
+                publisher=str(source.get("publisher") or "").replace("|", "\\|"),
                 url=source.get("doi") or source.get("url") or "",
                 cited=source.get("cited_by_count", 0),
+                references=source.get("reference_count", ""),
             )
         )
     source_table_path.write_text("\n".join(table_lines) + "\n", encoding="utf-8")
@@ -894,6 +1010,10 @@ def write_literature_scan_artifacts(
                 f"- Limit: {limit}",
                 f"- Fixture path: `{search_meta.get('fixture_path')}`" if search_meta.get("fixture_path") else "- Fixture path: none",
                 f"- Query URL: `{search_meta.get('url')}`" if search_meta.get("url") else "- Query URL: none",
+                f"- Crossref enrichment: {bool(crossref_meta and crossref_meta.get('enabled'))}",
+                f"- Crossref mode: {crossref_meta.get('mode')}" if crossref_meta else "- Crossref mode: none",
+                f"- Crossref attempts: {crossref_meta.get('attempts')}" if crossref_meta else "- Crossref attempts: 0",
+                f"- Crossref successes: {crossref_meta.get('successes')}" if crossref_meta else "- Crossref successes: 0",
                 "",
                 "## Limitations",
                 "",
@@ -997,6 +1117,20 @@ def evaluate_literature_scan(eval_def: dict[str, Any], artifact: dict[str, Any])
         elif criterion_id == "next-questions":
             passed = evidence_text.count("?") >= 2
             evidence = "evidence map includes follow-up questions"
+        elif criterion_id == "crossref-enrichment":
+            if not artifact.get("crossref_requested"):
+                passed = True
+                evidence = "Crossref enrichment was not requested"
+            else:
+                passed = bool(artifact.get("crossref_enrichment_path")) and artifact.get("crossref_attempts", 0) > 0
+                evidence = f"crossref_successes={artifact.get('crossref_successes', 0)}"
+        elif criterion_id == "crossref-failures-logged":
+            if not artifact.get("crossref_requested"):
+                passed = True
+                evidence = "Crossref enrichment was not requested"
+            else:
+                passed = bool(artifact.get("crossref_enrichment_path")) and "Crossref attempts" in strategy_text
+                evidence = f"crossref_failures={artifact.get('crossref_failures_count', 0)}"
 
         criteria_results.append(criterion_result(criterion, passed, evidence))
 
@@ -1019,6 +1153,22 @@ def run_literature_scan(args: argparse.Namespace) -> int:
         {"event": "literature-sources-loaded", "mode": search_meta.get("mode"), "count": len(sources)},
     )
 
+    crossref_meta: dict[str, Any] | None = None
+    crossref_enrichment_path = None
+    if args.enrich_crossref:
+        sources, crossref_meta = enrich_sources_with_crossref(sources, args.crossref_fixture)
+        crossref_enrichment_path = write_crossref_enrichment(run_dir, crossref_meta, sources)
+        append_action(
+            run_dir,
+            {
+                "event": "crossref-enrichment-complete",
+                "mode": crossref_meta.get("mode"),
+                "attempts": crossref_meta.get("attempts"),
+                "successes": crossref_meta.get("successes"),
+                "failures": len(crossref_meta.get("failures", [])),
+            },
+        )
+
     artifact_paths = write_literature_scan_artifacts(
         run_dir,
         args.topic,
@@ -1026,6 +1176,7 @@ def run_literature_scan(args: argparse.Namespace) -> int:
         sources,
         search_meta,
         args.limit,
+        crossref_meta,
     )
     request = {
         "workflow": "literature-scan",
@@ -1035,6 +1186,8 @@ def run_literature_scan(args: argparse.Namespace) -> int:
         "limit": args.limit,
         "fixture": args.fixture,
         "search_mode": search_meta.get("mode"),
+        "enrich_crossref": args.enrich_crossref,
+        "crossref_fixture": args.crossref_fixture,
     }
     write_json(run_dir / "request.json", request)
     (run_dir / "request.md").write_text(
@@ -1048,6 +1201,7 @@ def run_literature_scan(args: argparse.Namespace) -> int:
                 f"- Domain: {args.domain}",
                 f"- Limit: {args.limit}",
                 f"- Search mode: {search_meta.get('mode')}",
+                f"- Crossref enrichment: {args.enrich_crossref}",
             ]
         )
         + "\n",
@@ -1063,6 +1217,12 @@ def run_literature_scan(args: argparse.Namespace) -> int:
         "source_database": search_meta.get("database", "fixture"),
         "sources_count": len(sources),
         "sources": sources,
+        "crossref_requested": args.enrich_crossref,
+        "crossref_enrichment_path": crossref_enrichment_path,
+        "crossref_mode": crossref_meta.get("mode") if crossref_meta else None,
+        "crossref_attempts": crossref_meta.get("attempts", 0) if crossref_meta else 0,
+        "crossref_successes": crossref_meta.get("successes", 0) if crossref_meta else 0,
+        "crossref_failures_count": len(crossref_meta.get("failures", [])) if crossref_meta else 0,
     }
     write_json(run_dir / "artifacts.json", artifact)
     eval_result = evaluate_literature_scan(eval_def, artifact)
@@ -1076,6 +1236,8 @@ def run_literature_scan(args: argparse.Namespace) -> int:
             f"- Domain: {args.domain}",
             f"- Search mode: {search_meta.get('mode')}",
             f"- Sources found: {len(sources)}",
+            f"- Crossref enrichment: {args.enrich_crossref}",
+            f"- Crossref successes: {crossref_meta.get('successes', 0) if crossref_meta else 0}",
             f"- Source table: `{artifact_paths['source_table_path']}`",
             f"- Evidence map: `{artifact_paths['evidence_map_path']}`",
         ],
@@ -1986,6 +2148,8 @@ def main() -> int:
     run_parser.add_argument("--domain", default="general", help="Research domain for literature-scan")
     run_parser.add_argument("--limit", type=int, default=8, help="Maximum sources for literature-scan")
     run_parser.add_argument("--fixture", help="Local JSON fixture for literature-scan instead of live lookup")
+    run_parser.add_argument("--enrich-crossref", action="store_true", help="Enrich DOI-bearing literature-scan sources with Crossref metadata")
+    run_parser.add_argument("--crossref-fixture", help="Local Crossref JSON fixture for deterministic enrichment")
 
     args = parser.parse_args()
     if args.command == "run" and args.workflow == "folder-analysis":

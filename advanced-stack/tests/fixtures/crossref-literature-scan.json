@@ -1,0 +1,28 @@
+{
+  "items": [
+    {
+      "message": {
+        "DOI": "10.1234/peer.reviewed.1",
+        "publisher": "Example Scholarly Press",
+        "container-title": [
+          "Journal of Local AI Systems"
+        ],
+        "published-print": {
+          "date-parts": [
+            [
+              2024,
+              5,
+              12
+            ]
+          ]
+        },
+        "reference-count": 37,
+        "type": "journal-article",
+        "is-referenced-by-count": 44,
+        "title": [
+          "Retrieval Augmented Memory for Local Agents"
+        ]
+      }
+    }
+  ]
+}

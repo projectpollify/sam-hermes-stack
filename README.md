@@ -53,6 +53,7 @@ sam-runner run literature-scan \
   --topic "local-first AI memory systems" \
   --domain "computer science" \
   --limit 8 \
+  --enrich-crossref \
   --eval literature-scan
 ```
 
@@ -72,7 +73,7 @@ This records baseline and candidate results, but it does not merge or push.
 
 `research-brief` is the first non-code workflow. It writes `brief.md`, `source-notes.md`, and `open-questions.md`, then scores the brief against `research-brief.json`.
 
-`literature-scan` is the first source-discovery workflow. It uses OpenAlex or a local fixture to create `source-table.md`, `papers.json`, `search-strategy.md`, `evidence-map.md`, and `excluded-sources.md`.
+`literature-scan` is the first source-discovery workflow. It uses OpenAlex or a local fixture to create `source-table.md`, `papers.json`, `search-strategy.md`, `evidence-map.md`, and `excluded-sources.md`. With `--enrich-crossref`, DOI-bearing sources also get Crossref metadata in `crossref-enrichment.json`.
 
 ## Regression Tests
 
