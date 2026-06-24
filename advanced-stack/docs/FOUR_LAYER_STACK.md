@@ -99,6 +99,7 @@ It can:
 
 - analyze approved folders
 - create Markdown and PDF files
+- create structured research briefs
 - curate proposed GBrain notes
 - score outputs against local evals
 - create self-improvement proposals

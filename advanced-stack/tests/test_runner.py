@@ -182,6 +182,62 @@ class SamRunnerRegressionTests(unittest.TestCase):
         self.assertIn("token", artifacts["sensitive_matches"])
         self.assertIn("secret", artifacts["sensitive_matches"])
 
+    def test_research_brief_generates_structured_artifacts(self) -> None:
+        result = self.run_runner(
+            "run",
+            "research-brief",
+            "--topic",
+            "GBrain, OpenSkills, Eureka, and Karpathy-style self-improvement loops",
+            "--audience",
+            "Shawn",
+            "--eval",
+            "research-brief",
+        )
+
+        eval_result = result.read_json("eval-result.json")
+        artifacts = result.read_json("artifacts.json")
+        brief_path = Path(artifacts["brief_path"])
+        source_notes_path = Path(artifacts["source_notes_path"])
+        open_questions_path = Path(artifacts["open_questions_path"])
+        brief = brief_path.read_text(encoding="utf-8")
+        source_notes = source_notes_path.read_text(encoding="utf-8")
+        open_questions = open_questions_path.read_text(encoding="utf-8")
+
+        self.assertTrue(eval_result["passed"])
+        self.assertEqual(eval_result["score"], eval_result["max_score"])
+        self.assertTrue(brief_path.is_file())
+        self.assertTrue(source_notes_path.is_file())
+        self.assertTrue(open_questions_path.is_file())
+        self.assertIn("## Working Thesis", brief)
+        self.assertIn("## Assumptions", brief)
+        self.assertIn("## Source Limits", brief)
+        self.assertIn("## Next Actions", brief)
+        self.assertIn("External verification was not performed", source_notes)
+        self.assertGreaterEqual(open_questions.count("?"), 2)
+
+    def test_research_brief_uses_supplied_context_notes(self) -> None:
+        result = self.run_runner(
+            "run",
+            "research-brief",
+            "--topic",
+            "Local agent memory systems",
+            "--audience",
+            "Shawn",
+            "--context",
+            "GBrain is installed for Hermes\nModernClaw should stay beginner-facing",
+            "--eval",
+            "research-brief",
+        )
+
+        eval_result = result.read_json("eval-result.json")
+        artifacts = result.read_json("artifacts.json")
+        brief = Path(artifacts["brief_path"]).read_text(encoding="utf-8")
+
+        self.assertTrue(eval_result["passed"])
+        self.assertEqual(artifacts["context_notes_count"], 2)
+        self.assertIn("GBrain is installed for Hermes", brief)
+        self.assertIn("ModernClaw should stay beginner-facing", brief)
+
     @unittest.skipIf(
         os.environ.get("SAM_RUNNER_SKIP_SELF_IMPROVEMENT_TEST") == "1",
         "skip recursive self-improvement baseline",

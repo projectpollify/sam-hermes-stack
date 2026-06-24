@@ -743,6 +743,247 @@ def generate_candidate_patch(target: str, proposal: str) -> tuple[str | None, st
     ]
 
 
+def split_context_notes(value: str | None) -> list[str]:
+    if not value:
+        return []
+    normalized = value.replace("\r\n", "\n").replace("\r", "\n")
+    parts: list[str] = []
+    for line in normalized.split("\n"):
+        line = line.strip().strip("-").strip()
+        if line:
+            parts.append(line)
+    return parts
+
+
+def build_research_brief(topic: str, audience: str, context_notes: list[str]) -> dict[str, Any]:
+    thesis = f"{topic} should be treated as a structured research question for {audience}, with claims separated from assumptions and follow-up questions."
+    if context_notes:
+        context_summary = context_notes
+    else:
+        context_summary = [
+            "No external sources or source files were supplied.",
+            "This brief is a local structure pass, not a verified literature review.",
+        ]
+
+    assumptions = [
+        "The topic is broad enough to need staged research rather than one final answer.",
+        "A useful first pass should expose uncertainty instead of hiding it.",
+        "External verification should be added before using this brief for public claims or high-stakes decisions.",
+    ]
+    open_questions = [
+        f"What are the strongest primary sources for {topic}?",
+        f"Which claims about {topic} are contested or time-sensitive?",
+        f"What would {audience} need next: a decision memo, source review, implementation plan, or glossary?",
+    ]
+    next_actions = [
+        "Gather primary sources or trusted project notes.",
+        "Convert the strongest claims into a source-backed evidence table.",
+        "Run a follow-up brief after source notes are available.",
+    ]
+    if context_notes:
+        next_actions.insert(0, "Validate the supplied context notes against primary sources.")
+
+    return {
+        "topic": topic,
+        "audience": audience,
+        "thesis": thesis,
+        "context_summary": context_summary,
+        "analysis_points": [
+            "Separate what is known, assumed, and unknown.",
+            "Prefer primary sources for factual claims.",
+            "Use the brief as a planning artifact until source verification is complete.",
+        ],
+        "assumptions": assumptions,
+        "open_questions": open_questions,
+        "next_actions": next_actions,
+        "source_limitations": [
+            "No internet search was performed by this runner workflow.",
+            "No external source is treated as verified unless supplied in context and later checked.",
+        ],
+    }
+
+
+def write_research_brief_artifacts(run_dir: Path, brief: dict[str, Any]) -> dict[str, str]:
+    brief_path = run_dir / "brief.md"
+    source_notes_path = run_dir / "source-notes.md"
+    open_questions_path = run_dir / "open-questions.md"
+
+    brief_path.write_text(
+        "\n".join(
+            [
+                f"# Research Brief: {brief['topic']}",
+                "",
+                f"Audience: {brief['audience']}",
+                "",
+                "## Working Thesis",
+                "",
+                brief["thesis"],
+                "",
+                "## Context",
+                "",
+                markdown_list(brief["context_summary"]).rstrip(),
+                "",
+                "## Analysis",
+                "",
+                markdown_list(brief["analysis_points"]).rstrip(),
+                "",
+                "## Assumptions",
+                "",
+                markdown_list(brief["assumptions"]).rstrip(),
+                "",
+                "## Source Limits",
+                "",
+                markdown_list(brief["source_limitations"]).rstrip(),
+                "",
+                "## Open Questions",
+                "",
+                markdown_list(brief["open_questions"]).rstrip(),
+                "",
+                "## Next Actions",
+                "",
+                markdown_list(brief["next_actions"]).rstrip(),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    source_notes_path.write_text(
+        "\n".join(
+            [
+                "# Source Notes",
+                "",
+                "## Supplied Context",
+                "",
+                markdown_list(brief["context_summary"]).rstrip(),
+                "",
+                "## Verification Status",
+                "",
+                "- External verification was not performed in this runner workflow.",
+                "- Treat this as a structured starting point until sources are reviewed.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    open_questions_path.write_text(
+        "# Open Questions\n\n" + markdown_list(brief["open_questions"]),
+        encoding="utf-8",
+    )
+    return {
+        "brief_path": str(brief_path),
+        "source_notes_path": str(source_notes_path),
+        "open_questions_path": str(open_questions_path),
+    }
+
+
+def evaluate_research_brief(eval_def: dict[str, Any], artifact: dict[str, Any]) -> dict[str, Any]:
+    criteria_results = []
+    brief_path = Path(artifact.get("brief_path") or "")
+    source_notes_path = Path(artifact.get("source_notes_path") or "")
+    open_questions_path = Path(artifact.get("open_questions_path") or "")
+    brief_text = brief_path.read_text(encoding="utf-8") if brief_path.is_file() else ""
+    source_notes = source_notes_path.read_text(encoding="utf-8") if source_notes_path.is_file() else ""
+    open_questions = open_questions_path.read_text(encoding="utf-8") if open_questions_path.is_file() else ""
+
+    for criterion in eval_def.get("criteria", []):
+        criterion_id = criterion["id"]
+        passed = False
+        evidence = "not evaluated"
+
+        if criterion_id == "clear-thesis":
+            passed = "## Working Thesis" in brief_text and len(artifact.get("thesis", "")) >= 40
+            evidence = "brief includes a working thesis"
+        elif criterion_id == "structured-brief":
+            required = ["## Context", "## Analysis", "## Assumptions", "## Open Questions", "## Next Actions"]
+            passed = brief_path.is_file() and all(section in brief_text for section in required)
+            evidence = f"brief_path={brief_path}"
+        elif criterion_id == "assumptions-named":
+            passed = "## Assumptions" in brief_text and (
+                "uncertainty" in brief_text.lower() or "assumption" in brief_text.lower()
+            )
+            evidence = "assumptions section names uncertainty"
+        elif criterion_id == "open-questions":
+            passed = open_questions_path.is_file() and open_questions.count("?") >= 2
+            evidence = f"open_questions_path={open_questions_path}"
+        elif criterion_id == "source-limits":
+            passed = "External verification was not performed" in source_notes and "No internet search" in brief_text
+            evidence = "source notes and brief state verification limits"
+        elif criterion_id == "next-actions":
+            passed = "## Next Actions" in brief_text and "- " in brief_text.split("## Next Actions", 1)[1]
+            evidence = "brief includes concrete next actions"
+
+        criteria_results.append(criterion_result(criterion, passed, evidence))
+
+    return scorecard_result(eval_def, criteria_results)
+
+
+def run_research_brief(args: argparse.Namespace) -> int:
+    eval_id = args.eval or "research-brief"
+    eval_def = load_json(EVALS_DIR / f"{eval_id}.json")
+    run_dir = create_run_dir("research-brief")
+    append_action(run_dir, {"event": "run-created", "run_dir": str(run_dir)})
+
+    context_notes = split_context_notes(args.context)
+    brief = build_research_brief(args.topic, args.audience, context_notes)
+    artifact_paths = write_research_brief_artifacts(run_dir, brief)
+    append_action(run_dir, {"event": "research-brief-written", "path": artifact_paths["brief_path"]})
+
+    request = {
+        "workflow": "research-brief",
+        "eval": eval_id,
+        "topic": args.topic,
+        "audience": args.audience,
+        "context_notes_count": len(context_notes),
+    }
+    write_json(run_dir / "request.json", request)
+    (run_dir / "request.md").write_text(
+        "\n".join(
+            [
+                "# Run Request",
+                "",
+                "- Workflow: research-brief",
+                f"- Eval: {eval_id}",
+                f"- Topic: {args.topic}",
+                f"- Audience: {args.audience}",
+                f"- Context notes: {len(context_notes)}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    artifact: dict[str, Any] = {
+        **artifact_paths,
+        "topic": args.topic,
+        "audience": args.audience,
+        "thesis": brief["thesis"],
+        "context_notes_count": len(context_notes),
+        "external_verification_performed": False,
+        "next_actions_count": len(brief["next_actions"]),
+        "open_questions_count": len(brief["open_questions"]),
+    }
+    write_json(run_dir / "artifacts.json", artifact)
+
+    eval_result = evaluate_research_brief(eval_def, artifact)
+    write_json(run_dir / "eval-result.json", eval_result)
+    write_run_summary(
+        run_dir,
+        "research-brief",
+        eval_result,
+        [
+            f"- Topic: {args.topic}",
+            f"- Audience: {args.audience}",
+            f"- Brief path: `{artifact_paths['brief_path']}`",
+            f"- Source notes path: `{artifact_paths['source_notes_path']}`",
+            f"- Open questions path: `{artifact_paths['open_questions_path']}`",
+            "- External verification performed: False",
+        ],
+    )
+
+    print(json.dumps({"run_dir": str(run_dir), "passed": eval_result["passed"]}, indent=2))
+    return 0 if eval_result["passed"] else 2
+
+
 def run_patch_proposal(args: argparse.Namespace) -> int:
     run_dir = create_run_dir("patch-proposal")
     append_action(run_dir, {"event": "run-created", "run_dir": str(run_dir)})
@@ -1378,7 +1619,14 @@ def main() -> int:
     run_parser = subparsers.add_parser("run", help="Run one named workflow")
     run_parser.add_argument(
         "workflow",
-        choices=["folder-analysis", "markdown-pdf-export", "gbrain-curator", "self-improvement-loop", "patch-proposal"],
+        choices=[
+            "folder-analysis",
+            "markdown-pdf-export",
+            "gbrain-curator",
+            "self-improvement-loop",
+            "patch-proposal",
+            "research-brief",
+        ],
     )
     run_parser.add_argument("--path", help="Folder path to analyze")
     run_parser.add_argument("--eval", help="Eval id from evals/<id>.json")
@@ -1401,6 +1649,9 @@ def main() -> int:
         action="store_true",
         help="Evaluate --patch-file in an isolated git worktree without merge or push",
     )
+    run_parser.add_argument("--topic", help="Topic for research-brief")
+    run_parser.add_argument("--audience", default="Shawn", help="Audience for research-brief")
+    run_parser.add_argument("--context", help="Optional newline-separated context notes for research-brief")
 
     args = parser.parse_args()
     if args.command == "run" and args.workflow == "folder-analysis":
@@ -1431,6 +1682,10 @@ def main() -> int:
         if not args.proposal:
             parser.error("patch-proposal requires --proposal")
         return run_patch_proposal(args)
+    if args.command == "run" and args.workflow == "research-brief":
+        if not args.topic:
+            parser.error("research-brief requires --topic")
+        return run_research_brief(args)
     parser.error("unsupported command")
     return 2
 

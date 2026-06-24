@@ -43,6 +43,11 @@ sam-runner run self-improvement-loop \
 sam-runner run patch-proposal \
   --target runner \
   --proposal "Improve markdown export error handling"
+
+sam-runner run research-brief \
+  --topic "GBrain, OpenSkills, Eureka, and Karpathy-style self-improvement loops" \
+  --audience "Shawn" \
+  --eval research-brief
 ```
 
 To evaluate a specific patch in an isolated worktree:
@@ -58,6 +63,8 @@ sam-runner run self-improvement-loop \
 This records baseline and candidate results, but it does not merge or push.
 
 `patch-proposal` writes a run folder with `proposal.md`, `risk-review.md`, `recommended-test-command.md`, and `candidate.patch` when the proposal matches a supported deterministic patch generator.
+
+`research-brief` is the first non-code workflow. It writes `brief.md`, `source-notes.md`, and `open-questions.md`, then scores the brief against `research-brief.json`.
 
 ## Regression Tests
 

@@ -8,6 +8,6 @@ This category is for the infrastructure stack that does not belong in beginner-f
 - reusable skill and runbook execution
 - scoped folder and document analysis
 - Markdown/PDF artifact creation
+- structured research briefs
 - local evaluation harnesses
 - gated self-improvement experiments
-
