@@ -170,6 +170,8 @@ The runner loads the policy, creates a run directory, executes the workflow, wri
 
 `gbrain-curator` searches first, creates a proposed note, scans for configured sensitive text patterns, and writes only when `--write` is explicitly supplied.
 
+Run retention is handled by `cleanup-runs`. It is dry-run by default, keeps the newest run folders according to `--keep`, and only deletes selected folders when `--delete` is explicitly supplied.
+
 Regression tests:
 
 ```bash
@@ -179,6 +181,6 @@ Regression tests:
 
 `test-runner` is the full user-facing suite. `test-runner-baseline` is the non-recursive baseline suite used inside self-improvement proposal runs; it skips the self-improvement test so a proposal cannot call itself indefinitely.
 
-The regression coverage includes allowed and denied folder analysis, Markdown export, denied sensitive source reads, GBrain dry-run, sensitive GBrain write blocking, proposal-only self-improvement behavior, scorecard fields, guarded worktree patch evaluation, generated patch proposal evaluation, research brief generation, fixture-backed literature scanning, and Crossref enrichment from fixtures.
+The regression coverage includes allowed and denied folder analysis, Markdown export, denied sensitive source reads, GBrain dry-run, sensitive GBrain write blocking, proposal-only self-improvement behavior, scorecard fields, guarded worktree patch evaluation, generated patch proposal evaluation, research brief generation, fixture-backed literature scanning, Crossref enrichment from fixtures, and run-retention cleanup behavior.
 
 Next build target: add PubMed/NCBI for biomedical topics or Semantic Scholar citation-context enrichment.

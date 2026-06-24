@@ -33,6 +33,7 @@ Last updated: 2026-06-24
 - [x] Add `literature-scan` workflow support with OpenAlex lookup and optional Crossref enrichment.
 - [x] Add `patch-proposal` workflow support.
 - [x] Add guarded self-improvement worktree evaluation.
+- [x] Add dry-run-first run folder cleanup.
 - [x] Add a reusable test suite for runner behavior.
 
 ## Phase 4: Evals
@@ -45,6 +46,7 @@ Last updated: 2026-06-24
 - [x] Add research brief regression tests.
 - [x] Add literature scan and Crossref fixture regression tests.
 - [x] Add self-improvement worktree regression tests.
+- [x] Add run-retention cleanup regression tests.
 - [ ] Add opt-in GBrain write regression test.
 - [ ] Add PDF export regression test to default suite or opt-in suite.
 

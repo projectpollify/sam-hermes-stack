@@ -118,6 +118,15 @@ Current supported workflows:
   --proposal "Improve markdown export error handling"
 ```
 
+Maintenance commands:
+
+```bash
+~/.hermes/profiles/sam/advanced-stack/bin/sam-runner cleanup-runs --keep 100
+~/.hermes/profiles/sam/advanced-stack/bin/sam-runner cleanup-runs --keep 100 --delete
+```
+
+`cleanup-runs` is dry-run by default. It only deletes old run folders when `--delete` is supplied.
+
 The runner can:
 
 - load `permissions/policy.json`
@@ -129,6 +138,7 @@ The runner can:
 - execute the `literature-scan` workflow with optional Crossref enrichment
 - execute the `patch-proposal` workflow for supported deterministic patch families
 - execute the `self-improvement-loop` workflow in proposal-only or isolated worktree-evaluation mode
+- list or delete old run folders with `cleanup-runs`
 - evaluate the result against `evals/folder-analysis.json`
 - evaluate Markdown/PDF artifacts against `evals/markdown-export.json`
 - evaluate GBrain note proposals against `evals/gbrain-curation.json`

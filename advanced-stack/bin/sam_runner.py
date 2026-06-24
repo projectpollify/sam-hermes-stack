@@ -144,6 +144,93 @@ def create_run_dir(workflow: str) -> Path:
     return run_dir
 
 
+def resolve_runs_dir(args: argparse.Namespace) -> Path:
+    override = getattr(args, "runs_dir", None)
+    if override:
+        return Path(override).expanduser().resolve()
+    return RUNS_DIR
+
+
+def collect_run_dirs(runs_dir: Path) -> list[Path]:
+    if not runs_dir.exists():
+        return []
+    return sorted(
+        [
+            path
+            for path in runs_dir.iterdir()
+            if path.is_dir() and not path.is_symlink()
+        ],
+        key=lambda path: path.name,
+        reverse=True,
+    )
+
+
+def folder_size_bytes(path: Path) -> int:
+    total = 0
+    for current, _, files in os.walk(path):
+        for filename in files:
+            file_path = Path(current) / filename
+            try:
+                if not file_path.is_symlink():
+                    total += file_path.stat().st_size
+            except OSError:
+                continue
+    return total
+
+
+def run_cleanup_runs(args: argparse.Namespace) -> int:
+    runs_dir = resolve_runs_dir(args)
+    keep = max(args.keep, 0)
+    older_than_days = max(args.older_than_days, 0)
+    cutoff_timestamp = datetime.now().timestamp() - (older_than_days * 24 * 60 * 60)
+    all_runs = collect_run_dirs(runs_dir)
+    protected = set(all_runs[:keep])
+    candidates: list[dict[str, Any]] = []
+
+    for run_dir in all_runs[keep:]:
+        try:
+            modified_timestamp = run_dir.stat().st_mtime
+        except OSError:
+            continue
+        if older_than_days and modified_timestamp > cutoff_timestamp:
+            continue
+        candidates.append(
+            {
+                "path": str(run_dir),
+                "name": run_dir.name,
+                "modified": datetime.fromtimestamp(modified_timestamp).isoformat(timespec="seconds"),
+                "size_bytes": folder_size_bytes(run_dir),
+            }
+        )
+
+    deleted: list[str] = []
+    errors: list[dict[str, str]] = []
+    if args.delete:
+        for item in candidates:
+            path = Path(item["path"])
+            try:
+                shutil.rmtree(path)
+                deleted.append(str(path))
+            except OSError as error:
+                errors.append({"path": str(path), "error": str(error)})
+
+    payload = {
+        "runs_dir": str(runs_dir),
+        "mode": "delete" if args.delete else "dry-run",
+        "kept_newest": min(keep, len(all_runs)),
+        "protected_count": len(protected),
+        "total_runs": len(all_runs),
+        "candidate_count": len(candidates),
+        "candidate_size_bytes": sum(int(item["size_bytes"]) for item in candidates),
+        "deleted_count": len(deleted),
+        "deleted": deleted,
+        "errors": errors,
+        "candidates": candidates,
+    }
+    print(json.dumps(payload, indent=2))
+    return 0 if not errors else 2
+
+
 def slugify(value: str) -> str:
     slug = re.sub(r"[^A-Za-z0-9]+", "-", value.strip().lower()).strip("-")
     return slug or "artifact"
@@ -2150,7 +2237,15 @@ def main() -> int:
     run_parser.add_argument("--enrich-crossref", action="store_true", help="Enrich DOI-bearing literature-scan sources with Crossref metadata")
     run_parser.add_argument("--crossref-fixture", help="Local Crossref JSON fixture for deterministic enrichment")
 
+    cleanup_parser = subparsers.add_parser("cleanup-runs", help="List or delete old run folders")
+    cleanup_parser.add_argument("--keep", type=int, default=100, help="Always keep this many newest run folders")
+    cleanup_parser.add_argument("--older-than-days", type=int, default=0, help="Only select runs older than this many days")
+    cleanup_parser.add_argument("--delete", action="store_true", help="Delete selected run folders; omitted means dry-run")
+    cleanup_parser.add_argument("--runs-dir", help=argparse.SUPPRESS)
+
     args = parser.parse_args()
+    if args.command == "cleanup-runs":
+        return run_cleanup_runs(args)
     if args.command == "run" and args.workflow == "folder-analysis":
         if not args.path:
             parser.error("folder-analysis requires --path")

@@ -29,6 +29,22 @@ class RunnerResult:
 class SamRunnerRegressionTests(unittest.TestCase):
     maxDiff = None
 
+    def run_cli(self, *args: str, expect_code: int = 0) -> dict:
+        completed = subprocess.run(
+            [str(RUNNER), *args],
+            cwd=str(STACK_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(
+            completed.returncode,
+            expect_code,
+            msg=f"stdout:\n{completed.stdout}\n\nstderr:\n{completed.stderr}",
+        )
+        self.assertTrue(completed.stdout.strip(), msg="runner did not emit JSON")
+        return json.loads(completed.stdout)
+
     def run_runner(self, *args: str, expect_code: int = 0) -> RunnerResult:
         completed = subprocess.run(
             [str(RUNNER), *args],
@@ -463,6 +479,61 @@ new file mode 100644
                     text=True,
                     check=False,
                 )
+
+    def test_cleanup_runs_dry_run_preserves_candidates(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            runs_dir = Path(temp_dir) / "runs"
+            runs_dir.mkdir()
+            oldest = runs_dir / "20000101-000000-000001-oldest"
+            middle = runs_dir / "20000102-000000-000001-middle"
+            newest = runs_dir / "20000103-000000-000001-newest"
+            for path in (oldest, middle, newest):
+                path.mkdir()
+                (path / "summary.md").write_text(f"# {path.name}\n", encoding="utf-8")
+
+            payload = self.run_cli(
+                "cleanup-runs",
+                "--runs-dir",
+                str(runs_dir),
+                "--keep",
+                "1",
+            )
+
+            self.assertEqual(payload["mode"], "dry-run")
+            self.assertEqual(payload["total_runs"], 3)
+            self.assertEqual(payload["kept_newest"], 1)
+            self.assertEqual(payload["candidate_count"], 2)
+            self.assertEqual(payload["deleted_count"], 0)
+            self.assertTrue(oldest.exists())
+            self.assertTrue(middle.exists())
+            self.assertTrue(newest.exists())
+
+    def test_cleanup_runs_delete_removes_only_candidates(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            runs_dir = Path(temp_dir) / "runs"
+            runs_dir.mkdir()
+            oldest = runs_dir / "20000101-000000-000001-oldest"
+            middle = runs_dir / "20000102-000000-000001-middle"
+            newest = runs_dir / "20000103-000000-000001-newest"
+            for path in (oldest, middle, newest):
+                path.mkdir()
+                (path / "summary.md").write_text(f"# {path.name}\n", encoding="utf-8")
+
+            payload = self.run_cli(
+                "cleanup-runs",
+                "--runs-dir",
+                str(runs_dir),
+                "--keep",
+                "1",
+                "--delete",
+            )
+
+            self.assertEqual(payload["mode"], "delete")
+            self.assertEqual(payload["candidate_count"], 2)
+            self.assertEqual(payload["deleted_count"], 2)
+            self.assertFalse(oldest.exists())
+            self.assertFalse(middle.exists())
+            self.assertTrue(newest.exists())
 
 
 def is_relative_to(path: Path, root: Path) -> bool:
