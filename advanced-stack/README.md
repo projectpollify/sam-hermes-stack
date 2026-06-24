@@ -178,7 +178,9 @@ The runner can:
 
 `research-packet` now writes `packet-synthesis.md` with an executive summary, read-first recommendations, claims/evidence table, and evidence gaps. The packet export includes that synthesis before the raw source table and brief.
 
+Durable research-packet writes to GBrain require two explicit choices: `--write` and `--approve-gbrain-write`. Supplying `--write` by itself creates `gbrain-review.md`, records the skipped write, and leaves GBrain unchanged.
+
 For PubMed/NCBI usage, set `SAM_RUNNER_NCBI_EMAIL` in the shell environment when running frequent scans.
 For frequent Semantic Scholar usage, set `SEMANTIC_SCHOLAR_API_KEY` in the shell environment.
 
-The next implementation step is to add review/export polish, such as a better PDF layout or an explicit human review mode before durable GBrain writes.
+The next implementation step is deeper PDF polish for long packet exports.

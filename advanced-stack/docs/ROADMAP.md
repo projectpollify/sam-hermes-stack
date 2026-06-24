@@ -78,7 +78,8 @@ Last updated: 2026-06-24
 - [x] Add arXiv connector for preprints.
 - [x] Add richer source-quality scoring.
 - [x] Add stronger research packet synthesis.
-- [ ] Add review/export polish for packet PDFs and GBrain writes.
+- [x] Add explicit human review before durable research-packet GBrain writes.
+- [ ] Add deeper PDF layout polish for long research packet exports.
 
 ## Decisions
 

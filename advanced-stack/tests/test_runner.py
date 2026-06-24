@@ -496,14 +496,17 @@ class SamRunnerRegressionTests(unittest.TestCase):
         packet_summary = Path(artifacts["packet_summary_path"]).read_text(encoding="utf-8")
         packet_synthesis = Path(artifacts["packet_synthesis_path"]).read_text(encoding="utf-8")
         packet_export = Path(artifacts["packet_export_path"]).read_text(encoding="utf-8")
+        gbrain_review = Path(artifacts["gbrain_review_path"]).read_text(encoding="utf-8")
 
         self.assertTrue(eval_result["passed"])
         self.assertTrue(artifacts["scan_passed"])
         self.assertTrue(artifacts["brief_passed"])
         self.assertFalse(artifacts["write_requested"])
+        self.assertFalse(artifacts["gbrain_write_approved"])
         self.assertIsNone(artifacts["gbrain_run"])
         self.assertEqual(brief_artifacts["scan_run"], artifacts["scan_run"])
         self.assertIn("## Workflow Runs", packet_summary)
+        self.assertIn("GBrain review", packet_summary)
         self.assertGreater(artifacts["read_first_count"], 0)
         self.assertGreater(artifacts["claims_count"], 0)
         self.assertIn("## Executive Summary", packet_synthesis)
@@ -513,6 +516,40 @@ class SamRunnerRegressionTests(unittest.TestCase):
         self.assertIn("## Source Table", packet_export)
         self.assertIn("## Evidence Map", packet_export)
         self.assertIn("## Brief", packet_export)
+        self.assertIn("## Review Checklist", gbrain_review)
+        self.assertIn("--approve-gbrain-write", gbrain_review)
+
+    def test_research_packet_write_requires_human_approval(self) -> None:
+        packet = self.run_runner(
+            "run",
+            "research-packet",
+            "--topic",
+            "local-first AI memory systems",
+            "--domain",
+            "computer science",
+            "--fixture",
+            str(FIXTURES_DIR / "openalex-literature-scan.json"),
+            "--limit",
+            "3",
+            "--eval",
+            "research-packet",
+            "--write",
+        )
+
+        eval_result = packet.read_json("eval-result.json")
+        artifacts = packet.read_json("artifacts.json")
+        packet_summary = Path(artifacts["packet_summary_path"]).read_text(encoding="utf-8")
+        gbrain_stderr = (packet.run_dir / "gbrain-stderr.txt").read_text(encoding="utf-8")
+        gbrain_review = Path(artifacts["gbrain_review_path"]).read_text(encoding="utf-8")
+
+        self.assertTrue(eval_result["passed"])
+        self.assertTrue(artifacts["write_requested"])
+        self.assertFalse(artifacts["gbrain_write_approved"])
+        self.assertIsNone(artifacts["gbrain_run"])
+        self.assertIn("--approve-gbrain-write", artifacts["gbrain_write_skipped_reason"])
+        self.assertIn("--approve-gbrain-write", gbrain_stderr)
+        self.assertIn("GBrain write skipped", packet_summary)
+        self.assertIn("## Review Checklist", gbrain_review)
 
     def test_research_packet_stops_when_scan_fails(self) -> None:
         packet = self.run_runner(

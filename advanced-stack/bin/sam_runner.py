@@ -2363,6 +2363,96 @@ def write_research_packet_export(
     return str(export_path)
 
 
+def write_research_packet_summary(
+    run_dir: Path,
+    topic: str,
+    domain: str,
+    scan_run: str | None,
+    brief_run: str | None,
+    gbrain_run: str | None,
+    gbrain_review_path: str | None,
+    gbrain_write_skipped_reason: str | None,
+    packet_export_path: str | None,
+    pdf_path: str | None,
+) -> str:
+    path = run_dir / "packet-summary.md"
+    path.write_text(
+        "\n".join(
+            [
+                "# Research Packet Summary",
+                "",
+                f"- Topic: {topic}",
+                f"- Domain: {domain}",
+                "",
+                "## Workflow Runs",
+                "",
+                f"- Literature scan: `{scan_run}`",
+                f"- Research brief: `{brief_run}`",
+                f"- GBrain curator: `{gbrain_run}`" if gbrain_run else "- GBrain curator: not run",
+                f"- GBrain write skipped: {gbrain_write_skipped_reason}" if gbrain_write_skipped_reason else "- GBrain write skipped: no",
+                "",
+                "## Outputs",
+                "",
+                f"- Source table: `{Path(scan_run) / 'source-table.md'}`" if scan_run else "- Source table: unavailable",
+                f"- Brief: `{Path(brief_run) / 'brief.md'}`" if brief_run else "- Brief: unavailable",
+                f"- Packet export: `{packet_export_path}`" if packet_export_path else "- Packet export: unavailable",
+                f"- GBrain review: `{gbrain_review_path}`" if gbrain_review_path else "- GBrain review: unavailable",
+                f"- PDF export: `{pdf_path}`" if pdf_path else "- PDF export: not requested",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return str(path)
+
+
+def write_gbrain_review(
+    run_dir: Path,
+    topic: str,
+    slug: str,
+    tags: str,
+    scan_run: str | None,
+    brief_run: str | None,
+    packet_export_path: str | None,
+) -> str:
+    path = run_dir / "gbrain-review.md"
+    path.write_text(
+        "\n".join(
+            [
+                "# GBrain Write Review",
+                "",
+                "This packet is ready for review before durable GBrain storage.",
+                "",
+                "## Proposed GBrain Note",
+                "",
+                f"- Title: Research Packet: {topic}",
+                f"- Slug: `{slug}`",
+                f"- Tags: `{tags}`",
+                "",
+                "## Source Artifacts",
+                "",
+                f"- Literature scan: `{scan_run}`",
+                f"- Research brief: `{brief_run}`",
+                f"- Packet export: `{packet_export_path}`",
+                "",
+                "## Review Checklist",
+                "",
+                "- Confirm the topic and title are worth durable memory.",
+                "- Review packet-synthesis.md for overconfident claims.",
+                "- Review packet-export.md for source quality, evidence gaps, and read-first recommendations.",
+                "- Confirm no sensitive data, credentials, private session data, or irrelevant personal details are included.",
+                "",
+                "## Approval",
+                "",
+                "Re-run the packet with both `--write` and `--approve-gbrain-write` to write the reviewed packet to GBrain.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return str(path)
+
+
 def evaluate_research_packet(eval_def: dict[str, Any], artifact: dict[str, Any]) -> dict[str, Any]:
     criteria_results = []
     scan_run = Path(artifact.get("scan_run") or "")
@@ -2405,6 +2495,11 @@ def evaluate_research_packet(eval_def: dict[str, Any], artifact: dict[str, Any])
         elif criterion_id == "claims-table":
             passed = artifact.get("claims_count", 0) > 0
             evidence = f"claims_count={artifact.get('claims_count', 0)}"
+        elif criterion_id == "gbrain-review":
+            review_path = Path(artifact.get("gbrain_review_path") or "")
+            review_text = review_path.read_text(encoding="utf-8") if review_path.is_file() else ""
+            passed = review_path.is_file() and "## Review Checklist" in review_text and "--approve-gbrain-write" in review_text
+            evidence = f"gbrain_review_path={review_path}"
         elif criterion_id == "pdf-if-requested":
             if not artifact.get("pdf_requested"):
                 passed = True
@@ -2414,10 +2509,11 @@ def evaluate_research_packet(eval_def: dict[str, Any], artifact: dict[str, Any])
                 passed = pdf_path.is_file() and pdf_path.stat().st_size > 0
                 evidence = f"pdf_path={pdf_path}"
         elif criterion_id == "gbrain-gated":
-            passed = (not artifact.get("write_requested") and artifact.get("gbrain_run") is None) or (
-                artifact.get("write_requested") and bool(gbrain_run and gbrain_run.is_dir())
-            )
-            evidence = f"write_requested={artifact.get('write_requested')}"
+            if artifact.get("write_requested") and artifact.get("gbrain_write_approved"):
+                passed = bool(gbrain_run and gbrain_run.is_dir())
+            else:
+                passed = artifact.get("gbrain_run") is None
+            evidence = f"write_requested={artifact.get('write_requested')}, approved={artifact.get('gbrain_write_approved')}"
 
         criteria_results.append(criterion_result(criterion, passed, evidence))
 
@@ -2494,12 +2590,54 @@ def run_research_packet(args: argparse.Namespace) -> int:
         (run_dir / "brief-stderr.txt").write_text("skipped because literature scan failed\n", encoding="utf-8")
         append_action(run_dir, {"event": "packet-brief-skipped", "reason": "literature scan failed"})
 
+    slug = args.slug or slugify(f"research packet {args.topic}")
+    tags = args.tags or "sam,hermes,research-packet"
     gbrain_run = None
-    if args.write and brief_code == 0 and brief_run:
-        brief_path = Path(brief_run) / "brief.md"
-        content = brief_path.read_text(encoding="utf-8") if brief_path.is_file() else ""
-        slug = args.slug or slugify(f"research packet {args.topic}")
-        tags = args.tags or "sam,hermes,research-packet"
+
+    request = {
+        "workflow": "research-packet",
+        "eval": eval_id,
+        "topic": args.topic,
+        "domain": args.domain,
+        "database": args.database,
+        "limit": args.limit,
+        "write": args.write,
+        "approve_gbrain_write": args.approve_gbrain_write,
+    }
+    write_json(run_dir / "request.json", request)
+    (run_dir / "request.md").write_text(
+        "\n".join(
+            [
+                "# Run Request",
+                "",
+                "- Workflow: research-packet",
+                f"- Topic: {args.topic}",
+                f"- Domain: {args.domain}",
+                f"- Database: {args.database}",
+                f"- Limit: {args.limit}",
+                f"- GBrain write: {args.write}",
+                f"- GBrain write approved: {args.approve_gbrain_write}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    packet_sources = load_packet_sources(scan_run)
+    packet_synthesis = synthesize_research_packet(args.topic, args.domain, packet_sources)
+    packet_synthesis_path = write_packet_synthesis(run_dir, packet_synthesis)
+    packet_export_path = write_research_packet_export(run_dir, args.topic, args.domain, scan_run, brief_run, gbrain_run)
+    gbrain_review_path = write_gbrain_review(run_dir, args.topic, slug, tags, scan_run, brief_run, packet_export_path)
+    append_action(run_dir, {"event": "gbrain-review-written", "path": gbrain_review_path})
+
+    gbrain_write_skipped_reason = None
+    if args.write and not args.approve_gbrain_write:
+        gbrain_write_skipped_reason = "write requested but --approve-gbrain-write was not supplied"
+        (run_dir / "gbrain-stdout.txt").write_text("", encoding="utf-8")
+        (run_dir / "gbrain-stderr.txt").write_text(gbrain_write_skipped_reason + "\n", encoding="utf-8")
+        append_action(run_dir, {"event": "packet-gbrain-skipped", "reason": gbrain_write_skipped_reason})
+    elif args.write and args.approve_gbrain_write and brief_code == 0 and brief_run:
+        content = Path(packet_export_path).read_text(encoding="utf-8") if Path(packet_export_path).is_file() else ""
         gbrain_args = [
             "run",
             "gbrain-curator",
@@ -2521,63 +2659,7 @@ def run_research_packet(args: argparse.Namespace) -> int:
         (run_dir / "gbrain-stderr.txt").write_text(gbrain_stderr, encoding="utf-8")
         gbrain_run = gbrain_payload.get("run_dir") if gbrain_payload else None
         append_action(run_dir, {"event": "packet-gbrain-complete", "returncode": gbrain_code, "run_dir": gbrain_run})
-
-    request = {
-        "workflow": "research-packet",
-        "eval": eval_id,
-        "topic": args.topic,
-        "domain": args.domain,
-        "database": args.database,
-        "limit": args.limit,
-        "write": args.write,
-    }
-    write_json(run_dir / "request.json", request)
-    (run_dir / "request.md").write_text(
-        "\n".join(
-            [
-                "# Run Request",
-                "",
-                "- Workflow: research-packet",
-                f"- Topic: {args.topic}",
-                f"- Domain: {args.domain}",
-                f"- Database: {args.database}",
-                f"- Limit: {args.limit}",
-                f"- GBrain write: {args.write}",
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-
-    packet_summary_path = run_dir / "packet-summary.md"
-    packet_summary_path.write_text(
-        "\n".join(
-            [
-                "# Research Packet Summary",
-                "",
-                f"- Topic: {args.topic}",
-                f"- Domain: {args.domain}",
-                "",
-                "## Workflow Runs",
-                "",
-                f"- Literature scan: `{scan_run}`",
-                f"- Research brief: `{brief_run}`",
-                f"- GBrain curator: `{gbrain_run}`" if gbrain_run else "- GBrain curator: not requested",
-                "",
-                "## Outputs",
-                "",
-                f"- Source table: `{Path(scan_run) / 'source-table.md'}`" if scan_run else "- Source table: unavailable",
-                f"- Brief: `{Path(brief_run) / 'brief.md'}`" if brief_run else "- Brief: unavailable",
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-
-    packet_sources = load_packet_sources(scan_run)
-    packet_synthesis = synthesize_research_packet(args.topic, args.domain, packet_sources)
-    packet_synthesis_path = write_packet_synthesis(run_dir, packet_synthesis)
-    packet_export_path = write_research_packet_export(run_dir, args.topic, args.domain, scan_run, brief_run, gbrain_run)
+        packet_export_path = write_research_packet_export(run_dir, args.topic, args.domain, scan_run, brief_run, gbrain_run)
     pdf_path = None
     pdf_status = None
     if args.pdf:
@@ -2589,6 +2671,18 @@ def run_research_packet(args: argparse.Namespace) -> int:
             run_dir,
             {"event": "packet-pdf-written" if ok else "packet-pdf-failed", "path": pdf_path, "detail": detail},
         )
+    packet_summary_path = write_research_packet_summary(
+        run_dir,
+        args.topic,
+        args.domain,
+        scan_run,
+        brief_run,
+        gbrain_run,
+        gbrain_review_path,
+        gbrain_write_skipped_reason,
+        packet_export_path,
+        pdf_path,
+    )
 
     artifact: dict[str, Any] = {
         "topic": args.topic,
@@ -2599,6 +2693,11 @@ def run_research_packet(args: argparse.Namespace) -> int:
         "scan_passed": bool(scan_payload and scan_payload.get("passed") and scan_code == 0),
         "brief_passed": bool(brief_payload and brief_payload.get("passed") and brief_code == 0),
         "write_requested": args.write,
+        "gbrain_write_approved": args.approve_gbrain_write,
+        "gbrain_write_skipped_reason": gbrain_write_skipped_reason,
+        "gbrain_slug": slug,
+        "gbrain_tags": tags,
+        "gbrain_review_path": gbrain_review_path,
         "packet_summary_path": str(packet_summary_path),
         "packet_synthesis_path": packet_synthesis_path,
         "packet_synthesis_json_path": str(run_dir / "packet-synthesis.json"),
@@ -3289,6 +3388,7 @@ def main() -> int:
     run_parser.add_argument("--page-type", default="architecture-note", help="GBrain page type for gbrain-curator")
     run_parser.add_argument("--search", help="Override GBrain search query for gbrain-curator")
     run_parser.add_argument("--write", action="store_true", help="Actually write to GBrain for gbrain-curator")
+    run_parser.add_argument("--approve-gbrain-write", action="store_true", help="Approve durable GBrain write for research-packet")
     run_parser.add_argument("--target", help="Target component for self-improvement-loop")
     run_parser.add_argument("--proposal", help="Proposal text for self-improvement-loop")
     run_parser.add_argument("--patch-file", help="Patch file to evaluate in a self-improvement worktree")
