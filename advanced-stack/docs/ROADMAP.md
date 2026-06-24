@@ -30,7 +30,7 @@ Last updated: 2026-06-24
 - [x] Add `markdown-pdf-export` workflow support.
 - [x] Add `gbrain-curator` workflow support.
 - [x] Add `research-brief` workflow support.
-- [x] Add `literature-scan` workflow support with OpenAlex, PubMed, Crossref enrichment, and Semantic Scholar citation context.
+- [x] Add `literature-scan` workflow support with OpenAlex, PubMed, arXiv, Crossref enrichment, and Semantic Scholar citation context.
 - [x] Add scan-backed `research-brief` workflow support.
 - [x] Add `research-packet` workflow support.
 - [x] Add `patch-proposal` workflow support.
@@ -75,7 +75,8 @@ Last updated: 2026-06-24
 - [x] Connect literature-scan output directly into research-brief.
 - [x] Add research-packet workflow that runs scan to brief to optional GBrain note.
 - [x] Add research-packet Markdown/PDF export.
-- [ ] Add arXiv connector for preprints.
+- [x] Add arXiv connector for preprints.
+- [ ] Add richer source-quality scoring.
 
 ## Decisions
 

@@ -117,6 +117,13 @@ Current supported workflows:
   --limit 8 \
   --eval literature-scan
 
+~/.hermes/profiles/sam/advanced-stack/bin/sam-runner run literature-scan \
+  --topic "retrieval augmented generation agents" \
+  --domain "computer science" \
+  --database arxiv \
+  --limit 8 \
+  --eval literature-scan
+
 ~/.hermes/profiles/sam/advanced-stack/bin/sam-runner run patch-proposal \
   --target runner \
   --proposal "Improve markdown export error handling"
@@ -152,7 +159,7 @@ The runner can:
 - execute the `markdown-pdf-export` workflow
 - execute the `gbrain-curator` workflow
 - execute the `research-brief` workflow
-- execute the `literature-scan` workflow with OpenAlex, PubMed, optional Crossref enrichment, and optional Semantic Scholar citation context
+- execute the `literature-scan` workflow with OpenAlex, PubMed, arXiv, optional Crossref enrichment, and optional Semantic Scholar citation context
 - execute the `research-packet` workflow to chain literature scan to research brief to optional GBrain curation and packet export
 - execute the `patch-proposal` workflow for supported deterministic patch families
 - execute the `self-improvement-loop` workflow in proposal-only or isolated worktree-evaluation mode
@@ -167,9 +174,9 @@ The runner can:
 
 `gbrain-curator` defaults to dry-run. It only writes to GBrain when `--write` is explicitly supplied.
 
-`literature-scan` can run from live OpenAlex or PubMed data, or from local fixtures. With `--enrich-crossref`, DOI-bearing sources are enriched with Crossref metadata while failures are logged without failing the whole scan. With `--enrich-semantic-scholar`, DOI/PMID/URL-backed sources get citation-context metadata when Semantic Scholar is available.
+`literature-scan` can run from live OpenAlex, PubMed, or arXiv data, or from local fixtures. With `--enrich-crossref`, DOI-bearing sources are enriched with Crossref metadata while failures are logged without failing the whole scan. With `--enrich-semantic-scholar`, DOI/PMID/URL-backed sources get citation-context metadata when Semantic Scholar is available.
 
 For PubMed/NCBI usage, set `SAM_RUNNER_NCBI_EMAIL` in the shell environment when running frequent scans.
 For frequent Semantic Scholar usage, set `SEMANTIC_SCHOLAR_API_KEY` in the shell environment.
 
-The next implementation step is to add arXiv preprint discovery or richer source-quality scoring.
+The next implementation step is to add richer source-quality scoring.

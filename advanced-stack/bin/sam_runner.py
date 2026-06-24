@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -884,6 +885,15 @@ def fetch_json_url(url: str, timeout: int = 20, headers: dict[str, str] | None =
         return json.loads(response.read().decode("utf-8"))
 
 
+def fetch_text_url(url: str, timeout: int = 20, headers: dict[str, str] | None = None) -> str:
+    request_headers = {"User-Agent": "sam-hermes-stack/0.1"}
+    if headers:
+        request_headers.update(headers)
+    request = urllib.request.Request(url, headers=request_headers)
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.read().decode("utf-8")
+
+
 def extract_openalex_authors(work: dict[str, Any]) -> list[str]:
     authors: list[str] = []
     for authorship in work.get("authorships", [])[:8]:
@@ -1066,6 +1076,90 @@ def search_pubmed(topic: str, limit: int) -> tuple[list[dict[str, Any]], dict[st
         "summary_url": summary_url,
         "esearch_count": int(search_payload.get("esearchresult", {}).get("count", 0)),
     }
+
+
+def xml_text(node: ET.Element, path: str, namespaces: dict[str, str]) -> str | None:
+    found = node.find(path, namespaces)
+    return found.text.strip() if found is not None and found.text else None
+
+
+def arxiv_id_from_url(value: str | None) -> str | None:
+    if not value:
+        return None
+    return value.rstrip("/").rsplit("/", 1)[-1]
+
+
+def arxiv_year(value: str | None) -> int | None:
+    if not value:
+        return None
+    match = re.match(r"(\d{4})", value)
+    return int(match.group(1)) if match else None
+
+
+def normalize_arxiv_entry(entry: ET.Element, namespaces: dict[str, str]) -> dict[str, Any]:
+    entry_id = xml_text(entry, "atom:id", namespaces)
+    arxiv_id = arxiv_id_from_url(entry_id)
+    authors = [
+        name.text.strip()
+        for name in entry.findall("atom:author/atom:name", namespaces)
+        if name.text and name.text.strip()
+    ]
+    categories = [category.attrib.get("term", "") for category in entry.findall("atom:category", namespaces) if category.attrib.get("term")]
+    primary_category = entry.find("arxiv:primary_category", namespaces)
+    primary_category_term = primary_category.attrib.get("term") if primary_category is not None else (categories[0] if categories else None)
+    doi = xml_text(entry, "arxiv:doi", namespaces)
+    pdf_url = None
+    for link in entry.findall("atom:link", namespaces):
+        if link.attrib.get("title") == "pdf" or link.attrib.get("type") == "application/pdf":
+            pdf_url = link.attrib.get("href")
+            break
+    return {
+        "title": re.sub(r"\s+", " ", xml_text(entry, "atom:title", namespaces) or "Untitled"),
+        "authors": authors,
+        "year": arxiv_year(xml_text(entry, "atom:published", namespaces)),
+        "venue": "arXiv",
+        "source_type": "preprint-server",
+        "work_type": "preprint",
+        "doi": doi,
+        "url": entry_id,
+        "pdf_url": pdf_url,
+        "arxiv_id": arxiv_id,
+        "primary_category": primary_category_term,
+        "categories": categories,
+        "journal_ref": xml_text(entry, "arxiv:journal_ref", namespaces),
+        "comment": xml_text(entry, "arxiv:comment", namespaces),
+        "cited_by_count": 0,
+        "abstract": re.sub(r"\s+", " ", xml_text(entry, "atom:summary", namespaces) or "")[:1200],
+        "source_database": "arXiv",
+        "evidence_tier": "preprint",
+        "is_open_access": True,
+    }
+
+
+def parse_arxiv_feed(xml_text_value: str) -> list[dict[str, Any]]:
+    namespaces = {
+        "atom": "http://www.w3.org/2005/Atom",
+        "arxiv": "http://arxiv.org/schemas/atom",
+        "opensearch": "http://a9.com/-/spec/opensearch/1.1/",
+    }
+    root = ET.fromstring(xml_text_value)
+    return [normalize_arxiv_entry(entry, namespaces) for entry in root.findall("atom:entry", namespaces)]
+
+
+def search_arxiv(topic: str, limit: int) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    params = urllib.parse.urlencode(
+        {
+            "search_query": f"all:{topic}",
+            "start": 0,
+            "max_results": max(1, min(limit, 25)),
+            "sortBy": "relevance",
+            "sortOrder": "descending",
+        }
+    )
+    url = f"https://export.arxiv.org/api/query?{params}"
+    payload = fetch_text_url(url)
+    works = parse_arxiv_feed(payload)
+    return works, {"mode": "live", "database": "arXiv", "url": url}
 
 
 def normalize_doi(value: str | None) -> str | None:
@@ -1558,6 +1652,8 @@ def run_literature_scan(args: argparse.Namespace) -> int:
 
     if args.fixture:
         sources, search_meta = load_literature_fixture(args.fixture)
+    elif args.database == "arxiv":
+        sources, search_meta = search_arxiv(args.topic, args.limit)
     elif args.database == "pubmed":
         sources, search_meta = search_pubmed(args.topic, args.limit)
     else:
@@ -2936,7 +3032,7 @@ def main() -> int:
     run_parser.add_argument("--scan-run", help="Existing literature-scan run directory for research-brief")
     run_parser.add_argument("--domain", default="general", help="Research domain for literature-scan")
     run_parser.add_argument("--limit", type=int, default=8, help="Maximum sources for literature-scan")
-    run_parser.add_argument("--database", choices=["openalex", "pubmed"], default="openalex", help="Live database for literature-scan")
+    run_parser.add_argument("--database", choices=["openalex", "pubmed", "arxiv"], default="openalex", help="Live database for literature-scan")
     run_parser.add_argument("--fixture", help="Local JSON fixture for literature-scan instead of live lookup")
     run_parser.add_argument("--enrich-crossref", action="store_true", help="Enrich DOI-bearing literature-scan sources with Crossref metadata")
     run_parser.add_argument("--crossref-fixture", help="Local Crossref JSON fixture for deterministic enrichment")

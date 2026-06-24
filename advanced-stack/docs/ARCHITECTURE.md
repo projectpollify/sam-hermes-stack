@@ -164,7 +164,7 @@ The worktree mode records baseline and candidate test results, but it does not m
 
 `research-brief` creates `brief.md`, `source-notes.md`, `open-questions.md`, and a scorecard. It can run from plain context notes or consume a previous `literature-scan` run through `--scan-run`.
 
-`literature-scan` is the source-discovery workflow. It creates a source table, papers JSON, search strategy, evidence map, excluded-source notes, and a scorecard. Live lookup supports OpenAlex for broad scholarly search and PubMed for biomedical/health topics. Optional Crossref enrichment validates DOI metadata and adds publisher, container title, published date, and reference count when available. Optional Semantic Scholar enrichment adds citation counts, influential citation counts, sampled references, and sampled citing papers when available. arXiv is a planned follow-on connector.
+`literature-scan` is the source-discovery workflow. It creates a source table, papers JSON, search strategy, evidence map, excluded-source notes, and a scorecard. Live lookup supports OpenAlex for broad scholarly search, PubMed for biomedical/health topics, and arXiv for fast-moving preprints in computer science, math, physics, and related fields. Optional Crossref enrichment validates DOI metadata and adds publisher, container title, published date, and reference count when available. Optional Semantic Scholar enrichment adds citation counts, influential citation counts, sampled references, and sampled citing papers when available.
 
 `research-packet` chains the research path: literature scan, source-linked research brief, consolidated Markdown export, optional PDF export, and optional GBrain curation. GBrain writes remain gated behind explicit `--write`.
 
@@ -185,4 +185,4 @@ Regression tests:
 
 The regression coverage includes allowed and denied folder analysis, Markdown export, denied sensitive source reads, GBrain dry-run, sensitive GBrain write blocking, proposal-only self-improvement behavior, scorecard fields, guarded worktree patch evaluation, generated patch proposal evaluation, research brief generation, scan-backed research briefs, research packets, fixture-backed literature scanning, Crossref enrichment from fixtures, Semantic Scholar enrichment from fixtures, and run-retention cleanup behavior.
 
-Next build target: add arXiv preprint discovery or richer source-quality scoring.
+Next build target: add richer source-quality scoring.

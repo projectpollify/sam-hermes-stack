@@ -52,6 +52,7 @@ sam-runner run research-packet \
 - Do not write to GBrain unless Shawn explicitly wants durable storage and `--write` is supplied.
 - Prefer OpenAlex for broad scholarly topics.
 - Prefer PubMed for biomedical, clinical, health, and life-science topics.
+- Prefer arXiv for fast-moving AI, computer science, math, and physics preprints.
 - Use Crossref and Semantic Scholar enrichment when DOI/PMID citation context matters.
 - Treat the packet as an initial research artifact, not a comprehensive systematic review.
 

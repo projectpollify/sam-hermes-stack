@@ -356,6 +356,40 @@ class SamRunnerRegressionTests(unittest.TestCase):
         self.assertIn("Machine learning for clinical decision support", source_table)
         self.assertIn("Database: PubMed", search_strategy)
 
+    def test_literature_scan_uses_arxiv_fixture(self) -> None:
+        result = self.run_runner(
+            "run",
+            "literature-scan",
+            "--topic",
+            "retrieval augmented generation agents",
+            "--domain",
+            "computer science",
+            "--database",
+            "arxiv",
+            "--fixture",
+            str(FIXTURES_DIR / "arxiv-literature-scan.json"),
+            "--limit",
+            "2",
+            "--eval",
+            "literature-scan",
+        )
+
+        eval_result = result.read_json("eval-result.json")
+        artifacts = result.read_json("artifacts.json")
+        source_table = Path(artifacts["source_table_path"]).read_text(encoding="utf-8")
+        search_strategy = Path(artifacts["search_strategy_path"]).read_text(encoding="utf-8")
+        papers = json.loads(Path(artifacts["papers_json_path"]).read_text(encoding="utf-8"))
+        tiers = {source["evidence_tier"] for source in artifacts["sources"]}
+
+        self.assertTrue(eval_result["passed"])
+        self.assertEqual(artifacts["source_database"], "arXiv")
+        self.assertEqual(artifacts["sources_count"], 2)
+        self.assertEqual(tiers, {"preprint"})
+        self.assertIn("Retrieval-Augmented Agents", source_table)
+        self.assertEqual(papers["sources"][0]["arxiv_id"], "2501.00001v1")
+        self.assertIn("pdf_url", papers["sources"][0])
+        self.assertIn("Database: arXiv", search_strategy)
+
     def test_literature_scan_enriches_semantic_scholar_from_fixture(self) -> None:
         result = self.run_runner(
             "run",

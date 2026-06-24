@@ -32,6 +32,17 @@ sam-runner run literature-scan \
   --eval literature-scan
 ```
 
+Live arXiv scan:
+
+```bash
+sam-runner run literature-scan \
+  --topic "retrieval augmented generation agents" \
+  --domain "computer science" \
+  --database arxiv \
+  --limit 8 \
+  --eval literature-scan
+```
+
 Fixture/offline scan:
 
 ```bash
@@ -69,15 +80,12 @@ Prefer sources in this order:
 
 - OpenAlex live lookup is implemented.
 - PubMed/NCBI live lookup is implemented for biomedical and health topics.
+- arXiv live lookup is implemented for preprints in computer science, math, physics, and related fields.
 - Crossref DOI enrichment is implemented as an optional pass.
 - Semantic Scholar citation-context enrichment is implemented as an optional pass.
 - Local normalized JSON fixtures are supported for testing and offline scans.
 - Local Crossref fixtures are supported for deterministic enrichment tests.
 - Local Semantic Scholar fixtures are supported for deterministic citation-context tests.
-
-## Planned Connectors
-
-- arXiv for preprints in computer science, math, physics, and related fields.
 
 ## Rules
 
@@ -85,6 +93,7 @@ Prefer sources in this order:
 - Clearly separate peer-reviewed sources from preprints.
 - State search limits and database coverage limits.
 - Use PubMed for biomedical, clinical, health, and life-science topics.
+- Use arXiv when fast-moving preprint discovery matters, especially in AI/computer science.
 - For frequent PubMed/NCBI scans, set `SAM_RUNNER_NCBI_EMAIL` in the shell environment.
 - For frequent Semantic Scholar scans, set `SEMANTIC_SCHOLAR_API_KEY` in the shell environment.
 - Use `research-brief` after the scan to synthesize findings for Shawn.
