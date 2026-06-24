@@ -18,6 +18,7 @@ sam-runner run research-packet \
   --limit 8 \
   --enrich-crossref \
   --enrich-semantic-scholar \
+  --pdf \
   --eval research-packet
 ```
 
@@ -41,6 +42,8 @@ sam-runner run research-packet \
 - linked `research-brief` run folder
 - optional linked `gbrain-curator` run folder when `--write` is supplied
 - `packet-summary.md`
+- `packet-export.md`
+- `packet-export.pdf` when `--pdf` is supplied
 - `artifacts.json`
 - `eval-result.json`
 
@@ -56,5 +59,7 @@ sam-runner run research-packet \
 
 - `eval-result.json` passed `research-packet`.
 - Packet artifacts link to the scan and brief run folders.
+- `packet-export.md` includes source table, evidence map, and brief content.
+- `packet-export.pdf` exists when `--pdf` was requested.
 - The brief artifacts record the scan run used.
 - GBrain write is absent unless `--write` was requested.

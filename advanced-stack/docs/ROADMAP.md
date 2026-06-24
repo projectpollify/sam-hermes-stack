@@ -74,6 +74,7 @@ Last updated: 2026-06-24
 - [x] Add Semantic Scholar connector for citation context.
 - [x] Connect literature-scan output directly into research-brief.
 - [x] Add research-packet workflow that runs scan to brief to optional GBrain note.
+- [x] Add research-packet Markdown/PDF export.
 - [ ] Add arXiv connector for preprints.
 
 ## Decisions

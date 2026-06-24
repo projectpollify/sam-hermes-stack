@@ -453,6 +453,7 @@ class SamRunnerRegressionTests(unittest.TestCase):
         artifacts = packet.read_json("artifacts.json")
         brief_artifacts = json.loads((Path(artifacts["brief_run"]) / "artifacts.json").read_text(encoding="utf-8"))
         packet_summary = Path(artifacts["packet_summary_path"]).read_text(encoding="utf-8")
+        packet_export = Path(artifacts["packet_export_path"]).read_text(encoding="utf-8")
 
         self.assertTrue(eval_result["passed"])
         self.assertTrue(artifacts["scan_passed"])
@@ -461,6 +462,9 @@ class SamRunnerRegressionTests(unittest.TestCase):
         self.assertIsNone(artifacts["gbrain_run"])
         self.assertEqual(brief_artifacts["scan_run"], artifacts["scan_run"])
         self.assertIn("## Workflow Runs", packet_summary)
+        self.assertIn("## Source Table", packet_export)
+        self.assertIn("## Evidence Map", packet_export)
+        self.assertIn("## Brief", packet_export)
 
     def test_research_packet_stops_when_scan_fails(self) -> None:
         packet = self.run_runner(

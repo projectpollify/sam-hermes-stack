@@ -1969,6 +1969,53 @@ def resolve_optional_path(value: str | None) -> str | None:
     return str(Path(value).expanduser().resolve())
 
 
+def read_if_exists(path: Path) -> str:
+    return path.read_text(encoding="utf-8") if path.is_file() else ""
+
+
+def write_research_packet_export(
+    run_dir: Path,
+    topic: str,
+    domain: str,
+    scan_run: str | None,
+    brief_run: str | None,
+    gbrain_run: str | None,
+) -> str:
+    export_path = run_dir / "packet-export.md"
+    scan_path = Path(scan_run) if scan_run else None
+    brief_path = Path(brief_run) if brief_run else None
+    source_table = read_if_exists(scan_path / "source-table.md") if scan_path else ""
+    evidence_map = read_if_exists(scan_path / "evidence-map.md") if scan_path else ""
+    brief = read_if_exists(brief_path / "brief.md") if brief_path else ""
+    export_path.write_text(
+        "\n".join(
+            [
+                f"# Research Packet: {topic}",
+                "",
+                f"- Domain: {domain}",
+                f"- Literature scan: `{scan_run}`",
+                f"- Research brief: `{brief_run}`",
+                f"- GBrain curator: `{gbrain_run}`" if gbrain_run else "- GBrain curator: not requested",
+                "",
+                "## Source Table",
+                "",
+                source_table.strip() or "Source table unavailable.",
+                "",
+                "## Evidence Map",
+                "",
+                evidence_map.strip() or "Evidence map unavailable.",
+                "",
+                "## Brief",
+                "",
+                brief.strip() or "Brief unavailable.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return str(export_path)
+
+
 def evaluate_research_packet(eval_def: dict[str, Any], artifact: dict[str, Any]) -> dict[str, Any]:
     criteria_results = []
     scan_run = Path(artifact.get("scan_run") or "")
@@ -1994,6 +2041,19 @@ def evaluate_research_packet(eval_def: dict[str, Any], artifact: dict[str, Any])
             summary_path = Path(artifact.get("packet_summary_path") or "")
             passed = summary_path.is_file() and "## Workflow Runs" in summary_path.read_text(encoding="utf-8")
             evidence = f"packet_summary_path={summary_path}"
+        elif criterion_id == "packet-export":
+            export_path = Path(artifact.get("packet_export_path") or "")
+            export_text = export_path.read_text(encoding="utf-8") if export_path.is_file() else ""
+            passed = export_path.is_file() and "## Source Table" in export_text and "## Brief" in export_text
+            evidence = f"packet_export_path={export_path}"
+        elif criterion_id == "pdf-if-requested":
+            if not artifact.get("pdf_requested"):
+                passed = True
+                evidence = "PDF was not requested"
+            else:
+                pdf_path = Path(artifact.get("pdf_path") or "")
+                passed = pdf_path.is_file() and pdf_path.stat().st_size > 0
+                evidence = f"pdf_path={pdf_path}"
         elif criterion_id == "gbrain-gated":
             passed = (not artifact.get("write_requested") and artifact.get("gbrain_run") is None) or (
                 artifact.get("write_requested") and bool(gbrain_run and gbrain_run.is_dir())
@@ -2155,6 +2215,19 @@ def run_research_packet(args: argparse.Namespace) -> int:
         encoding="utf-8",
     )
 
+    packet_export_path = write_research_packet_export(run_dir, args.topic, args.domain, scan_run, brief_run, gbrain_run)
+    pdf_path = None
+    pdf_status = None
+    if args.pdf:
+        pdf_path_candidate = run_dir / "packet-export.pdf"
+        ok, detail = export_pdf(Path(packet_export_path), pdf_path_candidate)
+        pdf_status = {"ok": ok, "detail": detail}
+        pdf_path = str(pdf_path_candidate)
+        append_action(
+            run_dir,
+            {"event": "packet-pdf-written" if ok else "packet-pdf-failed", "path": pdf_path, "detail": detail},
+        )
+
     artifact: dict[str, Any] = {
         "topic": args.topic,
         "domain": args.domain,
@@ -2165,6 +2238,10 @@ def run_research_packet(args: argparse.Namespace) -> int:
         "brief_passed": bool(brief_payload and brief_payload.get("passed") and brief_code == 0),
         "write_requested": args.write,
         "packet_summary_path": str(packet_summary_path),
+        "packet_export_path": packet_export_path,
+        "pdf_requested": args.pdf,
+        "pdf_path": pdf_path,
+        "pdf_status": pdf_status,
     }
     write_json(run_dir / "artifacts.json", artifact)
     eval_result = evaluate_research_packet(eval_def, artifact)
@@ -2177,6 +2254,8 @@ def run_research_packet(args: argparse.Namespace) -> int:
             f"- Scan run: `{scan_run}`",
             f"- Brief run: `{brief_run}`",
             f"- GBrain run: `{gbrain_run}`" if gbrain_run else "- GBrain run: none",
+            f"- Packet export: `{packet_export_path}`",
+            f"- PDF path: `{pdf_path}`" if pdf_path else "- PDF path: none",
         ],
     )
 

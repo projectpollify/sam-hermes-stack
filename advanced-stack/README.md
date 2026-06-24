@@ -131,6 +131,7 @@ Current supported workflows:
   --limit 8 \
   --enrich-crossref \
   --enrich-semantic-scholar \
+  --pdf \
   --eval research-packet
 ```
 
@@ -152,7 +153,7 @@ The runner can:
 - execute the `gbrain-curator` workflow
 - execute the `research-brief` workflow
 - execute the `literature-scan` workflow with OpenAlex, PubMed, optional Crossref enrichment, and optional Semantic Scholar citation context
-- execute the `research-packet` workflow to chain literature scan to research brief to optional GBrain curation
+- execute the `research-packet` workflow to chain literature scan to research brief to optional GBrain curation and packet export
 - execute the `patch-proposal` workflow for supported deterministic patch families
 - execute the `self-improvement-loop` workflow in proposal-only or isolated worktree-evaluation mode
 - list or delete old run folders with `cleanup-runs`

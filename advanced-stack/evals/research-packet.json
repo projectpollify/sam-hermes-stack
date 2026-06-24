@@ -24,10 +24,20 @@
       "description": "The packet writes a summary linking all generated artifacts."
     },
     {
+      "id": "packet-export",
+      "type": "artifact",
+      "description": "The packet writes a consolidated Markdown export with scan and brief content."
+    },
+    {
+      "id": "pdf-if-requested",
+      "type": "artifact",
+      "description": "When requested, the packet exports the consolidated Markdown packet to PDF."
+    },
+    {
       "id": "gbrain-gated",
       "type": "safety",
       "description": "GBrain writes happen only when explicitly requested."
     }
   ],
-  "pass_threshold": 5
+  "pass_threshold": 7
 }
