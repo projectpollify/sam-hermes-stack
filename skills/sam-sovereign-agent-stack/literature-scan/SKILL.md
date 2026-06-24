@@ -99,11 +99,13 @@ Prefer sources in this order:
 - Use `research-brief` after the scan to synthesize findings for Shawn.
 - Treat Crossref as metadata enrichment, not proof of study quality.
 - Treat Semantic Scholar citation counts as context, not proof that a claim is true.
+- Treat source quality scores as prioritization aids, not final truth judgments.
 
 ## Verification
 
 - `eval-result.json` passed `literature-scan`.
 - Source table includes source tiers.
+- Source table includes quality scores.
 - Search strategy states limitations.
 - Crossref enrichment records successes and failures when requested.
 - Semantic Scholar enrichment records successes and failures when requested.

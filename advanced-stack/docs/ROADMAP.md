@@ -76,7 +76,8 @@ Last updated: 2026-06-24
 - [x] Add research-packet workflow that runs scan to brief to optional GBrain note.
 - [x] Add research-packet Markdown/PDF export.
 - [x] Add arXiv connector for preprints.
-- [ ] Add richer source-quality scoring.
+- [x] Add richer source-quality scoring.
+- [ ] Add stronger research packet synthesis.
 
 ## Decisions
 

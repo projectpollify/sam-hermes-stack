@@ -174,9 +174,9 @@ The runner can:
 
 `gbrain-curator` defaults to dry-run. It only writes to GBrain when `--write` is explicitly supplied.
 
-`literature-scan` can run from live OpenAlex, PubMed, or arXiv data, or from local fixtures. With `--enrich-crossref`, DOI-bearing sources are enriched with Crossref metadata while failures are logged without failing the whole scan. With `--enrich-semantic-scholar`, DOI/PMID/URL-backed sources get citation-context metadata when Semantic Scholar is available.
+`literature-scan` can run from live OpenAlex, PubMed, or arXiv data, or from local fixtures. It gives each source a transparent quality score with reasons and cautions. With `--enrich-crossref`, DOI-bearing sources are enriched with Crossref metadata while failures are logged without failing the whole scan. With `--enrich-semantic-scholar`, DOI/PMID/URL-backed sources get citation-context metadata when Semantic Scholar is available.
 
 For PubMed/NCBI usage, set `SAM_RUNNER_NCBI_EMAIL` in the shell environment when running frequent scans.
 For frequent Semantic Scholar usage, set `SEMANTIC_SCHOLAR_API_KEY` in the shell environment.
 
-The next implementation step is to add richer source-quality scoring.
+The next implementation step is to improve research packet synthesis with a stronger executive summary, claims table, and read-first recommendations.

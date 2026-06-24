@@ -54,6 +54,7 @@ sam-runner run research-packet \
 - Prefer PubMed for biomedical, clinical, health, and life-science topics.
 - Prefer arXiv for fast-moving AI, computer science, math, and physics preprints.
 - Use Crossref and Semantic Scholar enrichment when DOI/PMID citation context matters.
+- Use source quality scores to decide what Shawn should read first.
 - Treat the packet as an initial research artifact, not a comprehensive systematic review.
 
 ## Verification

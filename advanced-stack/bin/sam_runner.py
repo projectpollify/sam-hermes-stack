@@ -1443,6 +1443,118 @@ def write_semantic_scholar_enrichment(run_dir: Path, semantic_meta: dict[str, An
     return str(path)
 
 
+def score_source_quality(source: dict[str, Any]) -> dict[str, Any]:
+    score = 0
+    reasons: list[str] = []
+    cautions: list[str] = []
+    tier = source.get("evidence_tier")
+    database = source.get("source_database")
+    year = source.get("year") or 0
+
+    tier_scores = {
+        "peer-reviewed": 35,
+        "primary": 28,
+        "secondary": 24,
+        "preprint": 18,
+        "unclassified": 8,
+    }
+    tier_score = tier_scores.get(str(tier), 8)
+    score += tier_score
+    reasons.append(f"evidence tier: {tier or 'unclassified'} (+{tier_score})")
+    if tier == "preprint":
+        cautions.append("preprint; not treated as peer-reviewed evidence")
+
+    database_scores = {
+        "PubMed": 18,
+        "OpenAlex": 14,
+        "arXiv": 12,
+        "fixture": 8,
+    }
+    database_score = database_scores.get(str(database), 8)
+    score += database_score
+    reasons.append(f"source database: {database or 'unknown'} (+{database_score})")
+
+    if source.get("doi"):
+        score += 8
+        reasons.append("DOI present (+8)")
+    elif source.get("arxiv_id") or source.get("pmid"):
+        score += 6
+        reasons.append("stable source identifier present (+6)")
+    else:
+        cautions.append("no DOI, PMID, or arXiv identifier")
+
+    if source.get("abstract"):
+        score += 8
+        reasons.append("abstract available (+8)")
+    else:
+        cautions.append("abstract unavailable")
+
+    if isinstance(year, int) and year >= 2022:
+        score += 7
+        reasons.append("recent publication/preprint (+7)")
+    elif isinstance(year, int) and year >= 2015:
+        score += 4
+        reasons.append("moderately recent source (+4)")
+    elif year:
+        cautions.append("older source; check for newer work")
+
+    semantic_citations = int(source.get("semantic_citation_count") or source.get("cited_by_count") or 0)
+    if semantic_citations >= 100:
+        score += 10
+        reasons.append("high citation context (+10)")
+    elif semantic_citations >= 25:
+        score += 7
+        reasons.append("moderate citation context (+7)")
+    elif semantic_citations > 0:
+        score += 4
+        reasons.append("some citation context (+4)")
+
+    influential = int(source.get("semantic_influential_citation_count") or 0)
+    if influential >= 10:
+        score += 5
+        reasons.append("influential citation signal (+5)")
+    elif influential > 0:
+        score += 3
+        reasons.append("some influential citation signal (+3)")
+
+    if source.get("crossref"):
+        score += 5
+        reasons.append("Crossref metadata confirmed (+5)")
+    if source.get("semantic_scholar"):
+        score += 5
+        reasons.append("Semantic Scholar context available (+5)")
+
+    if source.get("journal_ref") and tier == "preprint":
+        score += 4
+        reasons.append("preprint includes journal/workshop reference (+4)")
+
+    score = max(0, min(100, score))
+    if score >= 80:
+        label = "strong"
+    elif score >= 60:
+        label = "useful"
+    elif score >= 40:
+        label = "context"
+    else:
+        label = "weak"
+
+    return {
+        "score": score,
+        "label": label,
+        "reasons": reasons,
+        "cautions": cautions,
+    }
+
+
+def apply_source_quality_scores(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    scored = []
+    for source in sources:
+        updated = dict(source)
+        updated["quality"] = score_source_quality(updated)
+        scored.append(updated)
+    return scored
+
+
 def write_literature_scan_artifacts(
     run_dir: Path,
     topic: str,
@@ -1462,15 +1574,17 @@ def write_literature_scan_artifacts(
     table_lines = [
         "# Source Table",
         "",
-        "| Tier | Year | Title | Authors | Venue | Publisher | DOI/URL | Cited By | Semantic Citations | References |",
-        "| --- | ---: | --- | --- | --- | --- | --- | ---: | ---: | ---: |",
+        "| Quality | Tier | Year | Title | Authors | Venue | Publisher | DOI/URL | Cited By | Semantic Citations | References |",
+        "| ---: | --- | ---: | --- | --- | --- | --- | --- | ---: | ---: | ---: |",
     ]
     for source in sources:
         authors = ", ".join(source.get("authors", [])[:3])
         if len(source.get("authors", [])) > 3:
             authors += " et al."
+        quality = source.get("quality") or {}
         table_lines.append(
-            "| {tier} | {year} | {title} | {authors} | {venue} | {publisher} | {url} | {cited} | {semantic_citations} | {references} |".format(
+            "| {quality_score} | {tier} | {year} | {title} | {authors} | {venue} | {publisher} | {url} | {cited} | {semantic_citations} | {references} |".format(
+                quality_score=quality.get("score", ""),
                 tier=source.get("evidence_tier") or "unclassified",
                 year=source.get("year") or "",
                 title=str(source.get("title") or "").replace("|", "\\|"),
@@ -1521,10 +1635,20 @@ def write_literature_scan_artifacts(
 
     peer_reviewed = [source for source in sources if source.get("evidence_tier") == "peer-reviewed"]
     preprints = [source for source in sources if source.get("evidence_tier") == "preprint"]
+    read_first = sorted(sources, key=lambda item: int((item.get("quality") or {}).get("score", 0)), reverse=True)
     evidence_map_path.write_text(
         "\n".join(
             [
                 "# Evidence Map",
+                "",
+                "## Read First",
+                "",
+                markdown_list(
+                    [
+                        f"{source.get('title', 'Untitled')} ({(source.get('quality') or {}).get('score', 0)}/100, {(source.get('quality') or {}).get('label', 'unscored')})"
+                        for source in read_first[:8]
+                    ]
+                ).rstrip(),
                 "",
                 "## Strongest Scholarly Leads",
                 "",
@@ -1601,6 +1725,10 @@ def evaluate_literature_scan(eval_def: dict[str, Any], artifact: dict[str, Any])
             tiers = {source.get("evidence_tier") for source in sources}
             passed = bool(tiers - {None, "", "unclassified"}) and "Tier" in source_text
             evidence = f"tiers={sorted(str(tier) for tier in tiers if tier)}"
+        elif criterion_id == "quality-scoring":
+            scores = [source.get("quality", {}).get("score") for source in sources]
+            passed = bool(scores) and all(isinstance(score, int) for score in scores) and "Quality" in source_text
+            evidence = f"quality_scores={scores[:5]}"
         elif criterion_id == "evidence-map":
             passed = evidence_map.is_file() and "## Evidence Gaps" in evidence_text and "## Next Questions" in evidence_text
             evidence = f"evidence_map_path={evidence_map}"
@@ -1695,6 +1823,9 @@ def run_literature_scan(args: argparse.Namespace) -> int:
                 "failures": len(semantic_meta.get("failures", [])),
             },
         )
+
+    sources = apply_source_quality_scores(sources)
+    append_action(run_dir, {"event": "source-quality-scored", "count": len(sources)})
 
     artifact_paths = write_literature_scan_artifacts(
         run_dir,
