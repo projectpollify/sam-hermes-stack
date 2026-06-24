@@ -77,7 +77,8 @@ Last updated: 2026-06-24
 - [x] Add research-packet Markdown/PDF export.
 - [x] Add arXiv connector for preprints.
 - [x] Add richer source-quality scoring.
-- [ ] Add stronger research packet synthesis.
+- [x] Add stronger research packet synthesis.
+- [ ] Add review/export polish for packet PDFs and GBrain writes.
 
 ## Decisions
 

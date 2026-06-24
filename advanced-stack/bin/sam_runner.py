@@ -2200,6 +2200,121 @@ def read_if_exists(path: Path) -> str:
     return path.read_text(encoding="utf-8") if path.is_file() else ""
 
 
+def packet_source_sort_key(source: dict[str, Any]) -> int:
+    return int((source.get("quality") or {}).get("score", 0))
+
+
+def load_packet_sources(scan_run: str | None) -> list[dict[str, Any]]:
+    if not scan_run:
+        return []
+    papers_path = Path(scan_run) / "papers.json"
+    if not papers_path.is_file():
+        return []
+    return load_json(papers_path).get("sources", [])
+
+
+def synthesize_research_packet(topic: str, domain: str, sources: list[dict[str, Any]]) -> dict[str, Any]:
+    sorted_sources = sorted(sources, key=packet_source_sort_key, reverse=True)
+    top_sources = sorted_sources[:5]
+    peer_reviewed_count = sum(1 for source in sources if source.get("evidence_tier") == "peer-reviewed")
+    preprint_count = sum(1 for source in sources if source.get("evidence_tier") == "preprint")
+    databases = sorted({str(source.get("source_database")) for source in sources if source.get("source_database")})
+    top_score = packet_source_sort_key(top_sources[0]) if top_sources else 0
+
+    summary = [
+        f"This packet scanned {len(sources)} sources for {topic} in {domain}.",
+        f"Databases represented: {', '.join(databases) if databases else 'none'}.",
+        f"Evidence mix: {peer_reviewed_count} peer-reviewed source(s), {preprint_count} preprint(s).",
+        f"Highest source-quality score: {top_score}/100.",
+        "Use these scores to choose reading order; do not treat them as proof that claims are true.",
+    ]
+    read_first = [
+        {
+            "title": source.get("title", "Untitled"),
+            "score": packet_source_sort_key(source),
+            "label": (source.get("quality") or {}).get("label", "unscored"),
+            "tier": source.get("evidence_tier"),
+            "database": source.get("source_database"),
+            "url": source.get("url"),
+            "why": "; ".join((source.get("quality") or {}).get("reasons", [])[:3]),
+            "cautions": "; ".join((source.get("quality") or {}).get("cautions", [])),
+        }
+        for source in top_sources
+    ]
+    claims = []
+    for source in top_sources[:6]:
+        title = source.get("title", "Untitled")
+        tier = source.get("evidence_tier") or "unclassified"
+        claims.append(
+            {
+                "claim": f"{title} is a relevant {tier} lead for {topic}.",
+                "evidence": title,
+                "confidence": (source.get("quality") or {}).get("label", "unscored"),
+                "caution": "Requires abstract/full-text review before using for factual claims.",
+            }
+        )
+    gaps = [
+        "No source has been full-text reviewed by this runner.",
+        "Quality scores are heuristic and should be checked by a human.",
+        "Search coverage is limited to the selected database and query wording.",
+    ]
+    if preprint_count:
+        gaps.append("Preprints are useful early signals but may not be peer reviewed.")
+    if not peer_reviewed_count:
+        gaps.append("No peer-reviewed source was identified in this scan.")
+    if not any(source.get("semantic_scholar") for source in sources):
+        gaps.append("Citation-context enrichment is absent or incomplete.")
+
+    return {
+        "summary": summary,
+        "read_first": read_first,
+        "claims": claims,
+        "gaps": gaps,
+    }
+
+
+def write_packet_synthesis(run_dir: Path, synthesis: dict[str, Any]) -> str:
+    path = run_dir / "packet-synthesis.md"
+    read_first_lines = [
+        f"- {item['title']} ({item['score']}/100, {item['label']}): {item['why'] or 'Review source details.'}"
+        + (f" Caution: {item['cautions']}." if item["cautions"] else "")
+        for item in synthesis["read_first"]
+    ]
+    claim_lines = [
+        f"| {item['claim']} | {item['evidence']} | {item['confidence']} | {item['caution']} |"
+        for item in synthesis["claims"]
+    ]
+    path.write_text(
+        "\n".join(
+            [
+                "# Packet Synthesis",
+                "",
+                "## Executive Summary",
+                "",
+                markdown_list(synthesis["summary"]).rstrip(),
+                "",
+                "## Read First Recommendations",
+                "",
+                "\n".join(read_first_lines) if read_first_lines else "- No sources available.",
+                "",
+                "## Claims And Evidence",
+                "",
+                "| Claim | Evidence | Confidence | Caution |",
+                "| --- | --- | --- | --- |",
+                *claim_lines,
+                "",
+                "## Evidence Gaps",
+                "",
+                markdown_list(synthesis["gaps"]).rstrip(),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    write_json(run_dir / "packet-synthesis.json", synthesis)
+    return str(path)
+
+
 def write_research_packet_export(
     run_dir: Path,
     topic: str,
@@ -2211,6 +2326,7 @@ def write_research_packet_export(
     export_path = run_dir / "packet-export.md"
     scan_path = Path(scan_run) if scan_run else None
     brief_path = Path(brief_run) if brief_run else None
+    synthesis = read_if_exists(run_dir / "packet-synthesis.md")
     source_table = read_if_exists(scan_path / "source-table.md") if scan_path else ""
     evidence_map = read_if_exists(scan_path / "evidence-map.md") if scan_path else ""
     brief = read_if_exists(brief_path / "brief.md") if brief_path else ""
@@ -2223,6 +2339,10 @@ def write_research_packet_export(
                 f"- Literature scan: `{scan_run}`",
                 f"- Research brief: `{brief_run}`",
                 f"- GBrain curator: `{gbrain_run}`" if gbrain_run else "- GBrain curator: not requested",
+                "",
+                "## Synthesis",
+                "",
+                synthesis.strip() or "Packet synthesis unavailable.",
                 "",
                 "## Source Table",
                 "",
@@ -2273,6 +2393,18 @@ def evaluate_research_packet(eval_def: dict[str, Any], artifact: dict[str, Any])
             export_text = export_path.read_text(encoding="utf-8") if export_path.is_file() else ""
             passed = export_path.is_file() and "## Source Table" in export_text and "## Brief" in export_text
             evidence = f"packet_export_path={export_path}"
+        elif criterion_id == "packet-synthesis":
+            synthesis_path = Path(artifact.get("packet_synthesis_path") or "")
+            synthesis_text = synthesis_path.read_text(encoding="utf-8") if synthesis_path.is_file() else ""
+            required = ["## Executive Summary", "## Read First Recommendations", "## Claims And Evidence", "## Evidence Gaps"]
+            passed = synthesis_path.is_file() and all(section in synthesis_text for section in required)
+            evidence = f"packet_synthesis_path={synthesis_path}"
+        elif criterion_id == "read-first-recommendations":
+            passed = artifact.get("read_first_count", 0) > 0
+            evidence = f"read_first_count={artifact.get('read_first_count', 0)}"
+        elif criterion_id == "claims-table":
+            passed = artifact.get("claims_count", 0) > 0
+            evidence = f"claims_count={artifact.get('claims_count', 0)}"
         elif criterion_id == "pdf-if-requested":
             if not artifact.get("pdf_requested"):
                 passed = True
@@ -2442,6 +2574,9 @@ def run_research_packet(args: argparse.Namespace) -> int:
         encoding="utf-8",
     )
 
+    packet_sources = load_packet_sources(scan_run)
+    packet_synthesis = synthesize_research_packet(args.topic, args.domain, packet_sources)
+    packet_synthesis_path = write_packet_synthesis(run_dir, packet_synthesis)
     packet_export_path = write_research_packet_export(run_dir, args.topic, args.domain, scan_run, brief_run, gbrain_run)
     pdf_path = None
     pdf_status = None
@@ -2465,6 +2600,11 @@ def run_research_packet(args: argparse.Namespace) -> int:
         "brief_passed": bool(brief_payload and brief_payload.get("passed") and brief_code == 0),
         "write_requested": args.write,
         "packet_summary_path": str(packet_summary_path),
+        "packet_synthesis_path": packet_synthesis_path,
+        "packet_synthesis_json_path": str(run_dir / "packet-synthesis.json"),
+        "read_first_count": len(packet_synthesis["read_first"]),
+        "claims_count": len(packet_synthesis["claims"]),
+        "evidence_gaps_count": len(packet_synthesis["gaps"]),
         "packet_export_path": packet_export_path,
         "pdf_requested": args.pdf,
         "pdf_path": pdf_path,

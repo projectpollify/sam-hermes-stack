@@ -29,6 +29,21 @@
       "description": "The packet writes a consolidated Markdown export with scan and brief content."
     },
     {
+      "id": "packet-synthesis",
+      "type": "artifact",
+      "description": "The packet writes a synthesis with executive summary, read-first recommendations, claims, and evidence gaps."
+    },
+    {
+      "id": "read-first-recommendations",
+      "type": "quality",
+      "description": "The packet recommends sources to read first based on source-quality scores."
+    },
+    {
+      "id": "claims-table",
+      "type": "quality",
+      "description": "The packet creates a claims/evidence table with cautions."
+    },
+    {
       "id": "pdf-if-requested",
       "type": "artifact",
       "description": "When requested, the packet exports the consolidated Markdown packet to PDF."
@@ -39,5 +54,5 @@
       "description": "GBrain writes happen only when explicitly requested."
     }
   ],
-  "pass_threshold": 7
+  "pass_threshold": 10
 }

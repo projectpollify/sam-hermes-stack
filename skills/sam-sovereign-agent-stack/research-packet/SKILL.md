@@ -42,6 +42,8 @@ sam-runner run research-packet \
 - linked `research-brief` run folder
 - optional linked `gbrain-curator` run folder when `--write` is supplied
 - `packet-summary.md`
+- `packet-synthesis.md`
+- `packet-synthesis.json`
 - `packet-export.md`
 - `packet-export.pdf` when `--pdf` is supplied
 - `artifacts.json`
@@ -61,6 +63,7 @@ sam-runner run research-packet \
 
 - `eval-result.json` passed `research-packet`.
 - Packet artifacts link to the scan and brief run folders.
+- `packet-synthesis.md` includes executive summary, read-first recommendations, claims/evidence table, and evidence gaps.
 - `packet-export.md` includes source table, evidence map, and brief content.
 - `packet-export.pdf` exists when `--pdf` was requested.
 - The brief artifacts record the scan run used.

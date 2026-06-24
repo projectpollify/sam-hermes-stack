@@ -176,7 +176,9 @@ The runner can:
 
 `literature-scan` can run from live OpenAlex, PubMed, or arXiv data, or from local fixtures. It gives each source a transparent quality score with reasons and cautions. With `--enrich-crossref`, DOI-bearing sources are enriched with Crossref metadata while failures are logged without failing the whole scan. With `--enrich-semantic-scholar`, DOI/PMID/URL-backed sources get citation-context metadata when Semantic Scholar is available.
 
+`research-packet` now writes `packet-synthesis.md` with an executive summary, read-first recommendations, claims/evidence table, and evidence gaps. The packet export includes that synthesis before the raw source table and brief.
+
 For PubMed/NCBI usage, set `SAM_RUNNER_NCBI_EMAIL` in the shell environment when running frequent scans.
 For frequent Semantic Scholar usage, set `SEMANTIC_SCHOLAR_API_KEY` in the shell environment.
 
-The next implementation step is to improve research packet synthesis with a stronger executive summary, claims table, and read-first recommendations.
+The next implementation step is to add review/export polish, such as a better PDF layout or an explicit human review mode before durable GBrain writes.
