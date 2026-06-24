@@ -356,6 +356,139 @@ class SamRunnerRegressionTests(unittest.TestCase):
         self.assertIn("Machine learning for clinical decision support", source_table)
         self.assertIn("Database: PubMed", search_strategy)
 
+    def test_literature_scan_enriches_semantic_scholar_from_fixture(self) -> None:
+        result = self.run_runner(
+            "run",
+            "literature-scan",
+            "--topic",
+            "local-first AI memory systems",
+            "--domain",
+            "computer science",
+            "--fixture",
+            str(FIXTURES_DIR / "openalex-literature-scan.json"),
+            "--enrich-semantic-scholar",
+            "--semantic-scholar-fixture",
+            str(FIXTURES_DIR / "semantic-scholar-literature-scan.json"),
+            "--limit",
+            "3",
+            "--eval",
+            "literature-scan",
+        )
+
+        eval_result = result.read_json("eval-result.json")
+        artifacts = result.read_json("artifacts.json")
+        source_table = Path(artifacts["source_table_path"]).read_text(encoding="utf-8")
+        search_strategy = Path(artifacts["search_strategy_path"]).read_text(encoding="utf-8")
+        enrichment = json.loads(Path(artifacts["semantic_scholar_enrichment_path"]).read_text(encoding="utf-8"))
+
+        self.assertTrue(eval_result["passed"])
+        self.assertTrue(artifacts["semantic_scholar_requested"])
+        self.assertEqual(artifacts["semantic_scholar_attempts"], 3)
+        self.assertEqual(artifacts["semantic_scholar_successes"], 2)
+        self.assertEqual(artifacts["semantic_scholar_failures_count"], 1)
+        self.assertIn("Semantic Citations", source_table)
+        self.assertIn("42", source_table)
+        self.assertIn("Semantic Scholar attempts: 3", search_strategy)
+        self.assertEqual(enrichment["semantic_scholar"]["mode"], "fixture")
+
+    def test_research_brief_uses_literature_scan_run(self) -> None:
+        scan = self.run_runner(
+            "run",
+            "literature-scan",
+            "--topic",
+            "local-first AI memory systems",
+            "--domain",
+            "computer science",
+            "--fixture",
+            str(FIXTURES_DIR / "openalex-literature-scan.json"),
+            "--limit",
+            "3",
+            "--eval",
+            "literature-scan",
+        )
+
+        brief = self.run_runner(
+            "run",
+            "research-brief",
+            "--topic",
+            "local-first AI memory systems",
+            "--audience",
+            "Shawn",
+            "--scan-run",
+            str(scan.run_dir),
+            "--eval",
+            "research-brief",
+        )
+
+        eval_result = brief.read_json("eval-result.json")
+        artifacts = brief.read_json("artifacts.json")
+        brief_text = Path(artifacts["brief_path"]).read_text(encoding="utf-8")
+
+        self.assertTrue(eval_result["passed"])
+        self.assertEqual(artifacts["scan_run"], str(scan.run_dir))
+        self.assertEqual(artifacts["scan_sources_count"], 3)
+        self.assertIn("Literature scan run", brief_text)
+        self.assertIn("Peer-reviewed leads", brief_text)
+
+    def test_research_packet_chains_scan_and_brief_without_gbrain_write(self) -> None:
+        packet = self.run_runner(
+            "run",
+            "research-packet",
+            "--topic",
+            "local-first AI memory systems",
+            "--domain",
+            "computer science",
+            "--fixture",
+            str(FIXTURES_DIR / "openalex-literature-scan.json"),
+            "--enrich-semantic-scholar",
+            "--semantic-scholar-fixture",
+            str(FIXTURES_DIR / "semantic-scholar-literature-scan.json"),
+            "--limit",
+            "3",
+            "--eval",
+            "research-packet",
+        )
+
+        eval_result = packet.read_json("eval-result.json")
+        artifacts = packet.read_json("artifacts.json")
+        brief_artifacts = json.loads((Path(artifacts["brief_run"]) / "artifacts.json").read_text(encoding="utf-8"))
+        packet_summary = Path(artifacts["packet_summary_path"]).read_text(encoding="utf-8")
+
+        self.assertTrue(eval_result["passed"])
+        self.assertTrue(artifacts["scan_passed"])
+        self.assertTrue(artifacts["brief_passed"])
+        self.assertFalse(artifacts["write_requested"])
+        self.assertIsNone(artifacts["gbrain_run"])
+        self.assertEqual(brief_artifacts["scan_run"], artifacts["scan_run"])
+        self.assertIn("## Workflow Runs", packet_summary)
+
+    def test_research_packet_stops_when_scan_fails(self) -> None:
+        packet = self.run_runner(
+            "run",
+            "research-packet",
+            "--topic",
+            "broken fixture packet",
+            "--domain",
+            "computer science",
+            "--fixture",
+            str(FIXTURES_DIR / "missing-literature-scan.json"),
+            "--limit",
+            "3",
+            "--eval",
+            "research-packet",
+            "--write",
+            expect_code=2,
+        )
+
+        artifacts = packet.read_json("artifacts.json")
+        brief_stderr = (packet.run_dir / "brief-stderr.txt").read_text(encoding="utf-8")
+
+        self.assertFalse(artifacts["scan_passed"])
+        self.assertFalse(artifacts["brief_passed"])
+        self.assertIsNone(artifacts["brief_run"])
+        self.assertIsNone(artifacts["gbrain_run"])
+        self.assertIn("skipped because literature scan failed", brief_stderr)
+
     @unittest.skipIf(
         os.environ.get("SAM_RUNNER_SKIP_SELF_IMPROVEMENT_TEST") == "1",
         "skip recursive self-improvement baseline",

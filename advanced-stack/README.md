@@ -107,6 +107,7 @@ Current supported workflows:
   --domain "computer science" \
   --limit 8 \
   --enrich-crossref \
+  --enrich-semantic-scholar \
   --eval literature-scan
 
 ~/.hermes/profiles/sam/advanced-stack/bin/sam-runner run literature-scan \
@@ -123,6 +124,14 @@ Current supported workflows:
 ~/.hermes/profiles/sam/advanced-stack/bin/sam-runner run self-improvement-loop \
   --target runner \
   --proposal "Improve markdown export error handling"
+
+~/.hermes/profiles/sam/advanced-stack/bin/sam-runner run research-packet \
+  --topic "local-first AI memory systems" \
+  --domain "computer science" \
+  --limit 8 \
+  --enrich-crossref \
+  --enrich-semantic-scholar \
+  --eval research-packet
 ```
 
 Maintenance commands:
@@ -142,7 +151,8 @@ The runner can:
 - execute the `markdown-pdf-export` workflow
 - execute the `gbrain-curator` workflow
 - execute the `research-brief` workflow
-- execute the `literature-scan` workflow with OpenAlex, PubMed, and optional Crossref enrichment
+- execute the `literature-scan` workflow with OpenAlex, PubMed, optional Crossref enrichment, and optional Semantic Scholar citation context
+- execute the `research-packet` workflow to chain literature scan to research brief to optional GBrain curation
 - execute the `patch-proposal` workflow for supported deterministic patch families
 - execute the `self-improvement-loop` workflow in proposal-only or isolated worktree-evaluation mode
 - list or delete old run folders with `cleanup-runs`
@@ -151,12 +161,14 @@ The runner can:
 - evaluate GBrain note proposals against `evals/gbrain-curation.json`
 - evaluate research briefs against `evals/research-brief.json`
 - evaluate literature scans against `evals/literature-scan.json`
+- evaluate research packets against `evals/research-packet.json`
 - evaluate self-improvement proposals against `evals/self-improvement.json`
 
 `gbrain-curator` defaults to dry-run. It only writes to GBrain when `--write` is explicitly supplied.
 
-`literature-scan` can run from live OpenAlex or PubMed data, or from local fixtures. With `--enrich-crossref`, DOI-bearing sources are enriched with Crossref metadata while failures are logged without failing the whole scan.
+`literature-scan` can run from live OpenAlex or PubMed data, or from local fixtures. With `--enrich-crossref`, DOI-bearing sources are enriched with Crossref metadata while failures are logged without failing the whole scan. With `--enrich-semantic-scholar`, DOI/PMID/URL-backed sources get citation-context metadata when Semantic Scholar is available.
 
 For PubMed/NCBI usage, set `SAM_RUNNER_NCBI_EMAIL` in the shell environment when running frequent scans.
+For frequent Semantic Scholar usage, set `SEMANTIC_SCHOLAR_API_KEY` in the shell environment.
 
-The next implementation step is to add Semantic Scholar citation-context enrichment.
+The next implementation step is to add arXiv preprint discovery or richer source-quality scoring.

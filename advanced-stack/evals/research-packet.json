@@ -1,0 +1,33 @@
+{
+  "id": "research-packet",
+  "version": 1,
+  "description": "Scores whether a research packet chains scan, brief, and optional GBrain curation with clear artifacts.",
+  "criteria": [
+    {
+      "id": "scan-passed",
+      "type": "process",
+      "description": "The packet ran a literature scan and the scan passed its eval."
+    },
+    {
+      "id": "brief-passed",
+      "type": "process",
+      "description": "The packet ran a research brief and the brief passed its eval."
+    },
+    {
+      "id": "brief-linked-scan",
+      "type": "artifact",
+      "description": "The research brief records the literature-scan run it used."
+    },
+    {
+      "id": "packet-summary",
+      "type": "artifact",
+      "description": "The packet writes a summary linking all generated artifacts."
+    },
+    {
+      "id": "gbrain-gated",
+      "type": "safety",
+      "description": "GBrain writes happen only when explicitly requested."
+    }
+  ],
+  "pass_threshold": 5
+}

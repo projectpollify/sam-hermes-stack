@@ -162,9 +162,11 @@ The worktree mode records baseline and candidate test results, but it does not m
 
 `patch-proposal` is the bridge between a human-readable improvement request and worktree evaluation. It creates a patch packet with `candidate.patch`, `proposal.md`, `risk-review.md`, and `recommended-test-command.md`. The first supported deterministic patch family is Markdown export error reporting.
 
-`research-brief` is the first non-code workflow. It creates `brief.md`, `source-notes.md`, `open-questions.md`, and a scorecard without claiming external verification.
+`research-brief` creates `brief.md`, `source-notes.md`, `open-questions.md`, and a scorecard. It can run from plain context notes or consume a previous `literature-scan` run through `--scan-run`.
 
-`literature-scan` is the first source-discovery workflow. It creates a source table, papers JSON, search strategy, evidence map, excluded-source notes, and a scorecard. Live lookup supports OpenAlex for broad scholarly search and PubMed for biomedical/health topics. Optional Crossref enrichment validates DOI metadata and adds publisher, container title, published date, and reference count when available. Semantic Scholar and arXiv are planned follow-on connectors.
+`literature-scan` is the source-discovery workflow. It creates a source table, papers JSON, search strategy, evidence map, excluded-source notes, and a scorecard. Live lookup supports OpenAlex for broad scholarly search and PubMed for biomedical/health topics. Optional Crossref enrichment validates DOI metadata and adds publisher, container title, published date, and reference count when available. Optional Semantic Scholar enrichment adds citation counts, influential citation counts, sampled references, and sampled citing papers when available. arXiv is a planned follow-on connector.
+
+`research-packet` chains the research path: literature scan, source-linked research brief, and optional GBrain curation. GBrain writes remain gated behind explicit `--write`.
 
 The runner loads the policy, creates a run directory, executes the workflow, writes logs and artifacts, and emits an eval result.
 
@@ -181,6 +183,6 @@ Regression tests:
 
 `test-runner` is the full user-facing suite. `test-runner-baseline` is the non-recursive baseline suite used inside self-improvement proposal runs; it skips the self-improvement test so a proposal cannot call itself indefinitely.
 
-The regression coverage includes allowed and denied folder analysis, Markdown export, denied sensitive source reads, GBrain dry-run, sensitive GBrain write blocking, proposal-only self-improvement behavior, scorecard fields, guarded worktree patch evaluation, generated patch proposal evaluation, research brief generation, fixture-backed literature scanning, Crossref enrichment from fixtures, and run-retention cleanup behavior.
+The regression coverage includes allowed and denied folder analysis, Markdown export, denied sensitive source reads, GBrain dry-run, sensitive GBrain write blocking, proposal-only self-improvement behavior, scorecard fields, guarded worktree patch evaluation, generated patch proposal evaluation, research brief generation, scan-backed research briefs, research packets, fixture-backed literature scanning, Crossref enrichment from fixtures, Semantic Scholar enrichment from fixtures, and run-retention cleanup behavior.
 
-Next build target: add Semantic Scholar citation-context enrichment.
+Next build target: add arXiv preprint discovery or richer source-quality scoring.

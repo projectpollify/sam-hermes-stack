@@ -843,8 +843,43 @@ def split_context_notes(value: str | None) -> list[str]:
     return parts
 
 
-def fetch_json_url(url: str, timeout: int = 20) -> dict[str, Any]:
-    request = urllib.request.Request(url, headers={"User-Agent": "sam-hermes-stack/0.1"})
+def load_scan_context(scan_run_text: str | None) -> tuple[list[str], dict[str, Any] | None]:
+    if not scan_run_text:
+        return [], None
+    scan_run = Path(scan_run_text).expanduser().resolve()
+    artifacts_path = scan_run / "artifacts.json"
+    papers_path = scan_run / "papers.json"
+    if not artifacts_path.is_file() or not papers_path.is_file():
+        raise FileNotFoundError(f"scan run is missing artifacts.json or papers.json: {scan_run}")
+    artifacts = load_json(artifacts_path)
+    papers = load_json(papers_path)
+    sources = papers.get("sources", [])
+    notes = [
+        f"Literature scan run: {scan_run}",
+        f"Source database: {artifacts.get('source_database')}",
+        f"Sources found: {artifacts.get('sources_count')}",
+    ]
+    peer_reviewed = [source for source in sources if source.get("evidence_tier") == "peer-reviewed"]
+    semantic_enriched = [source for source in sources if source.get("semantic_scholar")]
+    if peer_reviewed:
+        notes.append("Peer-reviewed leads: " + "; ".join(str(source.get("title")) for source in peer_reviewed[:3]))
+    if semantic_enriched:
+        notes.append("Citation context available from Semantic Scholar for: " + "; ".join(str(source.get("title")) for source in semantic_enriched[:3]))
+    return notes, {
+        "scan_run": str(scan_run),
+        "artifacts": artifacts,
+        "papers": papers,
+        "sources_count": len(sources),
+        "peer_reviewed_count": len(peer_reviewed),
+        "semantic_enriched_count": len(semantic_enriched),
+    }
+
+
+def fetch_json_url(url: str, timeout: int = 20, headers: dict[str, str] | None = None) -> dict[str, Any]:
+    request_headers = {"User-Agent": "sam-hermes-stack/0.1"}
+    if headers:
+        request_headers.update(headers)
+    request = urllib.request.Request(url, headers=request_headers)
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))
 
@@ -1146,6 +1181,174 @@ def write_crossref_enrichment(run_dir: Path, crossref_meta: dict[str, Any], sour
     return str(path)
 
 
+def semantic_scholar_headers() -> dict[str, str]:
+    api_key = os.environ.get("SEMANTIC_SCHOLAR_API_KEY")
+    return {"x-api-key": api_key} if api_key else {}
+
+
+def semantic_scholar_identifier(source: dict[str, Any]) -> str | None:
+    doi = normalize_doi(str(source.get("doi") or ""))
+    if doi:
+        return f"DOI:{doi}"
+    pmid = str(source.get("pmid") or "").strip()
+    if pmid:
+        return f"PMID:{pmid}"
+    url = str(source.get("url") or "").strip()
+    return url or None
+
+
+def normalize_semantic_scholar_paper(payload: dict[str, Any]) -> dict[str, Any]:
+    references = payload.get("references") or []
+    citations = payload.get("citations") or []
+    return {
+        "paper_id": payload.get("paperId"),
+        "title": payload.get("title"),
+        "url": payload.get("url"),
+        "citation_count": payload.get("citationCount", 0),
+        "influential_citation_count": payload.get("influentialCitationCount", 0),
+        "reference_count": len(references),
+        "citation_sample_count": len(citations),
+        "top_references": [
+            {
+                "paper_id": item.get("paperId"),
+                "title": item.get("title"),
+                "year": item.get("year"),
+                "citation_count": item.get("citationCount", 0),
+            }
+            for item in references[:5]
+            if item
+        ],
+        "top_citations": [
+            {
+                "paper_id": item.get("paperId"),
+                "title": item.get("title"),
+                "year": item.get("year"),
+                "citation_count": item.get("citationCount", 0),
+            }
+            for item in citations[:5]
+            if item
+        ],
+    }
+
+
+def load_semantic_scholar_fixture(path_text: str) -> dict[str, dict[str, Any]]:
+    payload = load_json(Path(path_text).expanduser().resolve())
+    items = payload.get("items", payload.get("papers", []))
+    by_key: dict[str, dict[str, Any]] = {}
+    for item in items:
+        keys = [item.get("doi"), item.get("pmid"), item.get("paper_id"), item.get("paperId"), item.get("url")]
+        for key in keys:
+            if key:
+                normalized_key = str(key).lower()
+                by_key[normalized_key] = item
+                if normalized_key.startswith("10."):
+                    by_key[f"doi:{normalized_key}"] = item
+                if normalized_key.isdigit():
+                    by_key[f"pmid:{normalized_key}"] = item
+    return by_key
+
+
+def fetch_semantic_scholar_paper(identifier: str) -> dict[str, Any]:
+    fields = ",".join(
+        [
+            "paperId",
+            "title",
+            "url",
+            "citationCount",
+            "influentialCitationCount",
+            "references.paperId",
+            "references.title",
+            "references.year",
+            "references.citationCount",
+            "citations.paperId",
+            "citations.title",
+            "citations.year",
+            "citations.citationCount",
+        ]
+    )
+    encoded = urllib.parse.quote(identifier, safe="")
+    url = f"https://api.semanticscholar.org/graph/v1/paper/{encoded}?{urllib.parse.urlencode({'fields': fields})}"
+    return normalize_semantic_scholar_paper(fetch_json_url(url, headers=semantic_scholar_headers()))
+
+
+def enrich_sources_with_semantic_scholar(
+    sources: list[dict[str, Any]],
+    fixture_path: str | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    fixture = load_semantic_scholar_fixture(fixture_path) if fixture_path else None
+    mode = "fixture" if fixture is not None else "live"
+    enriched: list[dict[str, Any]] = []
+    attempts = 0
+    successes = 0
+    failures: list[dict[str, str]] = []
+
+    for source in sources:
+        updated = dict(source)
+        identifier = semantic_scholar_identifier(source)
+        if not identifier:
+            updated["semantic_scholar"] = None
+            enriched.append(updated)
+            continue
+
+        attempts += 1
+        try:
+            if fixture is not None:
+                lookup_keys = [
+                    identifier.lower(),
+                    str(source.get("doi") or "").lower(),
+                    str(source.get("pmid") or "").lower(),
+                    str(source.get("url") or "").lower(),
+                ]
+                metadata = next((fixture[key] for key in lookup_keys if key and key in fixture), None)
+                if metadata:
+                    metadata = normalize_semantic_scholar_paper(metadata)
+            else:
+                metadata = fetch_semantic_scholar_paper(identifier)
+        except Exception as error:
+            metadata = None
+            failures.append({"identifier": identifier, "error": str(error)})
+
+        if metadata:
+            successes += 1
+            updated["semantic_scholar"] = metadata
+            updated["semantic_scholar_id"] = metadata.get("paper_id")
+            updated["semantic_scholar_url"] = metadata.get("url")
+            updated["semantic_citation_count"] = metadata.get("citation_count", 0)
+            updated["semantic_influential_citation_count"] = metadata.get("influential_citation_count", 0)
+            updated["semantic_reference_count"] = metadata.get("reference_count", 0)
+        else:
+            updated["semantic_scholar"] = None
+            if fixture is not None:
+                failures.append({"identifier": identifier, "error": "not found in fixture"})
+        enriched.append(updated)
+
+    return enriched, {
+        "enabled": True,
+        "mode": mode,
+        "attempts": attempts,
+        "successes": successes,
+        "failures": failures,
+        "fixture_path": str(Path(fixture_path).expanduser().resolve()) if fixture_path else None,
+        "api_key_configured": bool(os.environ.get("SEMANTIC_SCHOLAR_API_KEY")),
+    }
+
+
+def write_semantic_scholar_enrichment(run_dir: Path, semantic_meta: dict[str, Any], sources: list[dict[str, Any]]) -> str:
+    path = run_dir / "semantic-scholar-enrichment.json"
+    enriched = [
+        {
+            "title": source.get("title"),
+            "doi": source.get("doi"),
+            "pmid": source.get("pmid"),
+            "semantic_scholar": source.get("semantic_scholar"),
+        }
+        for source in sources
+        if source.get("semantic_scholar") is not None
+    ]
+    write_json(path, {"semantic_scholar": semantic_meta, "sources": enriched})
+    return str(path)
+
+
 def write_literature_scan_artifacts(
     run_dir: Path,
     topic: str,
@@ -1154,6 +1357,7 @@ def write_literature_scan_artifacts(
     search_meta: dict[str, Any],
     limit: int,
     crossref_meta: dict[str, Any] | None = None,
+    semantic_meta: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     source_table_path = run_dir / "source-table.md"
     papers_json_path = run_dir / "papers.json"
@@ -1164,15 +1368,15 @@ def write_literature_scan_artifacts(
     table_lines = [
         "# Source Table",
         "",
-        "| Tier | Year | Title | Authors | Venue | Publisher | DOI/URL | Cited By | References |",
-        "| --- | ---: | --- | --- | --- | --- | --- | ---: | ---: |",
+        "| Tier | Year | Title | Authors | Venue | Publisher | DOI/URL | Cited By | Semantic Citations | References |",
+        "| --- | ---: | --- | --- | --- | --- | --- | ---: | ---: | ---: |",
     ]
     for source in sources:
         authors = ", ".join(source.get("authors", [])[:3])
         if len(source.get("authors", [])) > 3:
             authors += " et al."
         table_lines.append(
-            "| {tier} | {year} | {title} | {authors} | {venue} | {publisher} | {url} | {cited} | {references} |".format(
+            "| {tier} | {year} | {title} | {authors} | {venue} | {publisher} | {url} | {cited} | {semantic_citations} | {references} |".format(
                 tier=source.get("evidence_tier") or "unclassified",
                 year=source.get("year") or "",
                 title=str(source.get("title") or "").replace("|", "\\|"),
@@ -1181,7 +1385,8 @@ def write_literature_scan_artifacts(
                 publisher=str(source.get("publisher") or "").replace("|", "\\|"),
                 url=source.get("doi") or source.get("url") or "",
                 cited=source.get("cited_by_count", 0),
-                references=source.get("reference_count", ""),
+                references=source.get("semantic_reference_count", source.get("reference_count", "")),
+                semantic_citations=source.get("semantic_citation_count", ""),
             )
         )
     source_table_path.write_text("\n".join(table_lines) + "\n", encoding="utf-8")
@@ -1203,12 +1408,17 @@ def write_literature_scan_artifacts(
                 f"- Crossref mode: {crossref_meta.get('mode')}" if crossref_meta else "- Crossref mode: none",
                 f"- Crossref attempts: {crossref_meta.get('attempts')}" if crossref_meta else "- Crossref attempts: 0",
                 f"- Crossref successes: {crossref_meta.get('successes')}" if crossref_meta else "- Crossref successes: 0",
+                f"- Semantic Scholar enrichment: {bool(semantic_meta and semantic_meta.get('enabled'))}",
+                f"- Semantic Scholar mode: {semantic_meta.get('mode')}" if semantic_meta else "- Semantic Scholar mode: none",
+                f"- Semantic Scholar attempts: {semantic_meta.get('attempts')}" if semantic_meta else "- Semantic Scholar attempts: 0",
+                f"- Semantic Scholar successes: {semantic_meta.get('successes')}" if semantic_meta else "- Semantic Scholar successes: 0",
                 "",
                 "## Limitations",
                 "",
                 "- This is an initial scan, not a comprehensive systematic review.",
                 "- Source tier labels are heuristic and require human review.",
                 "- Peer-reviewed status is inferred from available metadata and should be verified before high-stakes use.",
+                "- Citation counts are contextual signals, not proof that a claim is true.",
             ]
         )
         + "\n",
@@ -1320,6 +1530,20 @@ def evaluate_literature_scan(eval_def: dict[str, Any], artifact: dict[str, Any])
             else:
                 passed = bool(artifact.get("crossref_enrichment_path")) and "Crossref attempts" in strategy_text
                 evidence = f"crossref_failures={artifact.get('crossref_failures_count', 0)}"
+        elif criterion_id == "semantic-scholar-enrichment":
+            if not artifact.get("semantic_scholar_requested"):
+                passed = True
+                evidence = "Semantic Scholar enrichment was not requested"
+            else:
+                passed = bool(artifact.get("semantic_scholar_enrichment_path")) and artifact.get("semantic_scholar_attempts", 0) > 0
+                evidence = f"semantic_scholar_successes={artifact.get('semantic_scholar_successes', 0)}"
+        elif criterion_id == "semantic-scholar-failures-logged":
+            if not artifact.get("semantic_scholar_requested"):
+                passed = True
+                evidence = "Semantic Scholar enrichment was not requested"
+            else:
+                passed = bool(artifact.get("semantic_scholar_enrichment_path")) and "Semantic Scholar attempts" in strategy_text
+                evidence = f"semantic_scholar_failures={artifact.get('semantic_scholar_failures_count', 0)}"
 
         criteria_results.append(criterion_result(criterion, passed, evidence))
 
@@ -1360,6 +1584,22 @@ def run_literature_scan(args: argparse.Namespace) -> int:
             },
         )
 
+    semantic_meta: dict[str, Any] | None = None
+    semantic_scholar_enrichment_path = None
+    if args.enrich_semantic_scholar:
+        sources, semantic_meta = enrich_sources_with_semantic_scholar(sources, args.semantic_scholar_fixture)
+        semantic_scholar_enrichment_path = write_semantic_scholar_enrichment(run_dir, semantic_meta, sources)
+        append_action(
+            run_dir,
+            {
+                "event": "semantic-scholar-enrichment-complete",
+                "mode": semantic_meta.get("mode"),
+                "attempts": semantic_meta.get("attempts"),
+                "successes": semantic_meta.get("successes"),
+                "failures": len(semantic_meta.get("failures", [])),
+            },
+        )
+
     artifact_paths = write_literature_scan_artifacts(
         run_dir,
         args.topic,
@@ -1368,6 +1608,7 @@ def run_literature_scan(args: argparse.Namespace) -> int:
         search_meta,
         args.limit,
         crossref_meta,
+        semantic_meta,
     )
     request = {
         "workflow": "literature-scan",
@@ -1380,6 +1621,8 @@ def run_literature_scan(args: argparse.Namespace) -> int:
         "search_mode": search_meta.get("mode"),
         "enrich_crossref": args.enrich_crossref,
         "crossref_fixture": args.crossref_fixture,
+        "enrich_semantic_scholar": args.enrich_semantic_scholar,
+        "semantic_scholar_fixture": args.semantic_scholar_fixture,
     }
     write_json(run_dir / "request.json", request)
     (run_dir / "request.md").write_text(
@@ -1395,6 +1638,7 @@ def run_literature_scan(args: argparse.Namespace) -> int:
                 f"- Limit: {args.limit}",
                 f"- Search mode: {search_meta.get('mode')}",
                 f"- Crossref enrichment: {args.enrich_crossref}",
+                f"- Semantic Scholar enrichment: {args.enrich_semantic_scholar}",
             ]
         )
         + "\n",
@@ -1417,6 +1661,12 @@ def run_literature_scan(args: argparse.Namespace) -> int:
         "crossref_attempts": crossref_meta.get("attempts", 0) if crossref_meta else 0,
         "crossref_successes": crossref_meta.get("successes", 0) if crossref_meta else 0,
         "crossref_failures_count": len(crossref_meta.get("failures", [])) if crossref_meta else 0,
+        "semantic_scholar_requested": args.enrich_semantic_scholar,
+        "semantic_scholar_enrichment_path": semantic_scholar_enrichment_path,
+        "semantic_scholar_mode": semantic_meta.get("mode") if semantic_meta else None,
+        "semantic_scholar_attempts": semantic_meta.get("attempts", 0) if semantic_meta else 0,
+        "semantic_scholar_successes": semantic_meta.get("successes", 0) if semantic_meta else 0,
+        "semantic_scholar_failures_count": len(semantic_meta.get("failures", [])) if semantic_meta else 0,
     }
     write_json(run_dir / "artifacts.json", artifact)
     eval_result = evaluate_literature_scan(eval_def, artifact)
@@ -1432,6 +1682,8 @@ def run_literature_scan(args: argparse.Namespace) -> int:
             f"- Sources found: {len(sources)}",
             f"- Crossref enrichment: {args.enrich_crossref}",
             f"- Crossref successes: {crossref_meta.get('successes', 0) if crossref_meta else 0}",
+            f"- Semantic Scholar enrichment: {args.enrich_semantic_scholar}",
+            f"- Semantic Scholar successes: {semantic_meta.get('successes', 0) if semantic_meta else 0}",
             f"- Source table: `{artifact_paths['source_table_path']}`",
             f"- Evidence map: `{artifact_paths['evidence_map_path']}`",
         ],
@@ -1441,7 +1693,7 @@ def run_literature_scan(args: argparse.Namespace) -> int:
     return 0 if eval_result["passed"] else 2
 
 
-def build_research_brief(topic: str, audience: str, context_notes: list[str]) -> dict[str, Any]:
+def build_research_brief(topic: str, audience: str, context_notes: list[str], scan_context: dict[str, Any] | None = None) -> dict[str, Any]:
     thesis = f"{topic} should be treated as a structured research question for {audience}, with claims separated from assumptions and follow-up questions."
     if context_notes:
         context_summary = context_notes
@@ -1466,6 +1718,21 @@ def build_research_brief(topic: str, audience: str, context_notes: list[str]) ->
         "Convert the strongest claims into a source-backed evidence table.",
         "Run a follow-up brief after source notes are available.",
     ]
+    source_limitations = [
+        "No internet search was performed by this runner workflow.",
+        "No external source is treated as verified unless supplied in context and later checked.",
+    ]
+    if scan_context:
+        source_limitations = [
+            f"Brief is based on literature scan run: {scan_context['scan_run']}",
+            "The scan is an initial source-discovery pass, not a comprehensive systematic review.",
+            "Source tier labels and citation metrics are contextual signals requiring human review.",
+        ]
+        next_actions = [
+            "Read the strongest source abstracts and full text before relying on individual claims.",
+            "Use the evidence map to separate strong evidence, useful leads, and gaps.",
+            "Store the final reviewed synthesis in GBrain if it will be reused.",
+        ]
     if context_notes:
         next_actions.insert(0, "Validate the supplied context notes against primary sources.")
 
@@ -1482,10 +1749,7 @@ def build_research_brief(topic: str, audience: str, context_notes: list[str]) ->
         "assumptions": assumptions,
         "open_questions": open_questions,
         "next_actions": next_actions,
-        "source_limitations": [
-            "No internet search was performed by this runner workflow.",
-            "No external source is treated as verified unless supplied in context and later checked.",
-        ],
+        "source_limitations": source_limitations,
     }
 
 
@@ -1592,7 +1856,9 @@ def evaluate_research_brief(eval_def: dict[str, Any], artifact: dict[str, Any]) 
             passed = open_questions_path.is_file() and open_questions.count("?") >= 2
             evidence = f"open_questions_path={open_questions_path}"
         elif criterion_id == "source-limits":
-            passed = "External verification was not performed" in source_notes and "No internet search" in brief_text
+            passed = "External verification was not performed" in source_notes and (
+                "No internet search" in brief_text or "literature scan run" in brief_text
+            )
             evidence = "source notes and brief state verification limits"
         elif criterion_id == "next-actions":
             passed = "## Next Actions" in brief_text and "- " in brief_text.split("## Next Actions", 1)[1]
@@ -1610,7 +1876,9 @@ def run_research_brief(args: argparse.Namespace) -> int:
     append_action(run_dir, {"event": "run-created", "run_dir": str(run_dir)})
 
     context_notes = split_context_notes(args.context)
-    brief = build_research_brief(args.topic, args.audience, context_notes)
+    scan_notes, scan_context = load_scan_context(args.scan_run)
+    context_notes = [*context_notes, *scan_notes]
+    brief = build_research_brief(args.topic, args.audience, context_notes, scan_context)
     artifact_paths = write_research_brief_artifacts(run_dir, brief)
     append_action(run_dir, {"event": "research-brief-written", "path": artifact_paths["brief_path"]})
 
@@ -1620,6 +1888,7 @@ def run_research_brief(args: argparse.Namespace) -> int:
         "topic": args.topic,
         "audience": args.audience,
         "context_notes_count": len(context_notes),
+        "scan_run": args.scan_run,
     }
     write_json(run_dir / "request.json", request)
     (run_dir / "request.md").write_text(
@@ -1632,6 +1901,7 @@ def run_research_brief(args: argparse.Namespace) -> int:
                 f"- Topic: {args.topic}",
                 f"- Audience: {args.audience}",
                 f"- Context notes: {len(context_notes)}",
+                f"- Scan run: `{args.scan_run}`" if args.scan_run else "- Scan run: none",
             ]
         )
         + "\n",
@@ -1644,6 +1914,10 @@ def run_research_brief(args: argparse.Namespace) -> int:
         "audience": args.audience,
         "thesis": brief["thesis"],
         "context_notes_count": len(context_notes),
+        "scan_run": scan_context["scan_run"] if scan_context else None,
+        "scan_sources_count": scan_context["sources_count"] if scan_context else 0,
+        "scan_peer_reviewed_count": scan_context["peer_reviewed_count"] if scan_context else 0,
+        "scan_semantic_enriched_count": scan_context["semantic_enriched_count"] if scan_context else 0,
         "external_verification_performed": False,
         "next_actions_count": len(brief["next_actions"]),
         "open_questions_count": len(brief["open_questions"]),
@@ -1662,11 +1936,251 @@ def run_research_brief(args: argparse.Namespace) -> int:
             f"- Brief path: `{artifact_paths['brief_path']}`",
             f"- Source notes path: `{artifact_paths['source_notes_path']}`",
             f"- Open questions path: `{artifact_paths['open_questions_path']}`",
+            f"- Scan run: `{scan_context['scan_run']}`" if scan_context else "- Scan run: none",
             "- External verification performed: False",
         ],
     )
 
     print(json.dumps({"run_dir": str(run_dir), "passed": eval_result["passed"]}, indent=2))
+    return 0 if eval_result["passed"] else 2
+
+
+def run_child_runner(args: list[str]) -> tuple[int, dict[str, Any] | None, str, str]:
+    runner = Path(__file__).with_name("sam-runner")
+    completed = subprocess.run(
+        [str(runner), *args],
+        cwd=str(STACK_ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    payload = None
+    if completed.stdout.strip():
+        try:
+            payload = json.loads(completed.stdout)
+        except json.JSONDecodeError:
+            payload = None
+    return completed.returncode, payload, completed.stdout, completed.stderr
+
+
+def resolve_optional_path(value: str | None) -> str | None:
+    if not value:
+        return None
+    return str(Path(value).expanduser().resolve())
+
+
+def evaluate_research_packet(eval_def: dict[str, Any], artifact: dict[str, Any]) -> dict[str, Any]:
+    criteria_results = []
+    scan_run = Path(artifact.get("scan_run") or "")
+    brief_run = Path(artifact.get("brief_run") or "")
+    gbrain_run = Path(artifact.get("gbrain_run") or "") if artifact.get("gbrain_run") else None
+
+    for criterion in eval_def.get("criteria", []):
+        criterion_id = criterion["id"]
+        passed = False
+        evidence = "not evaluated"
+
+        if criterion_id == "scan-passed":
+            passed = scan_run.is_dir() and bool(artifact.get("scan_passed"))
+            evidence = f"scan_run={scan_run}"
+        elif criterion_id == "brief-passed":
+            passed = brief_run.is_dir() and bool(artifact.get("brief_passed"))
+            evidence = f"brief_run={brief_run}"
+        elif criterion_id == "brief-linked-scan":
+            brief_artifacts = load_json(brief_run / "artifacts.json") if (brief_run / "artifacts.json").is_file() else {}
+            passed = brief_artifacts.get("scan_run") == str(scan_run)
+            evidence = f"brief_scan_run={brief_artifacts.get('scan_run')}"
+        elif criterion_id == "packet-summary":
+            summary_path = Path(artifact.get("packet_summary_path") or "")
+            passed = summary_path.is_file() and "## Workflow Runs" in summary_path.read_text(encoding="utf-8")
+            evidence = f"packet_summary_path={summary_path}"
+        elif criterion_id == "gbrain-gated":
+            passed = (not artifact.get("write_requested") and artifact.get("gbrain_run") is None) or (
+                artifact.get("write_requested") and bool(gbrain_run and gbrain_run.is_dir())
+            )
+            evidence = f"write_requested={artifact.get('write_requested')}"
+
+        criteria_results.append(criterion_result(criterion, passed, evidence))
+
+    return scorecard_result(eval_def, criteria_results)
+
+
+def run_research_packet(args: argparse.Namespace) -> int:
+    eval_id = args.eval or "research-packet"
+    eval_def = load_json(EVALS_DIR / f"{eval_id}.json")
+    run_dir = create_run_dir("research-packet")
+    append_action(run_dir, {"event": "run-created", "run_dir": str(run_dir)})
+
+    scan_args = [
+        "run",
+        "literature-scan",
+        "--topic",
+        args.topic,
+        "--domain",
+        args.domain,
+        "--database",
+        args.database,
+        "--limit",
+        str(args.limit),
+        "--eval",
+        "literature-scan",
+    ]
+    fixture = resolve_optional_path(args.fixture)
+    crossref_fixture = resolve_optional_path(args.crossref_fixture)
+    semantic_scholar_fixture = resolve_optional_path(args.semantic_scholar_fixture)
+    if fixture:
+        scan_args.extend(["--fixture", fixture])
+    if args.enrich_crossref:
+        scan_args.append("--enrich-crossref")
+    if crossref_fixture:
+        scan_args.extend(["--crossref-fixture", crossref_fixture])
+    if args.enrich_semantic_scholar:
+        scan_args.append("--enrich-semantic-scholar")
+    if semantic_scholar_fixture:
+        scan_args.extend(["--semantic-scholar-fixture", semantic_scholar_fixture])
+
+    append_action(run_dir, {"event": "packet-scan-started", "args": scan_args})
+    scan_code, scan_payload, scan_stdout, scan_stderr = run_child_runner(scan_args)
+    (run_dir / "scan-stdout.txt").write_text(scan_stdout, encoding="utf-8")
+    (run_dir / "scan-stderr.txt").write_text(scan_stderr, encoding="utf-8")
+    scan_run = scan_payload.get("run_dir") if scan_payload else None
+    append_action(run_dir, {"event": "packet-scan-complete", "returncode": scan_code, "run_dir": scan_run})
+
+    brief_code = 2
+    brief_payload = None
+    brief_run = None
+    if scan_code == 0 and scan_run:
+        brief_args = [
+            "run",
+            "research-brief",
+            "--topic",
+            args.topic,
+            "--audience",
+            args.audience,
+            "--eval",
+            "research-brief",
+        ]
+        if args.context:
+            brief_args.extend(["--context", args.context])
+        brief_args.extend(["--scan-run", scan_run])
+
+        append_action(run_dir, {"event": "packet-brief-started", "args": brief_args})
+        brief_code, brief_payload, brief_stdout, brief_stderr = run_child_runner(brief_args)
+        (run_dir / "brief-stdout.txt").write_text(brief_stdout, encoding="utf-8")
+        (run_dir / "brief-stderr.txt").write_text(brief_stderr, encoding="utf-8")
+        brief_run = brief_payload.get("run_dir") if brief_payload else None
+        append_action(run_dir, {"event": "packet-brief-complete", "returncode": brief_code, "run_dir": brief_run})
+    else:
+        (run_dir / "brief-stdout.txt").write_text("", encoding="utf-8")
+        (run_dir / "brief-stderr.txt").write_text("skipped because literature scan failed\n", encoding="utf-8")
+        append_action(run_dir, {"event": "packet-brief-skipped", "reason": "literature scan failed"})
+
+    gbrain_run = None
+    if args.write and brief_code == 0 and brief_run:
+        brief_path = Path(brief_run) / "brief.md"
+        content = brief_path.read_text(encoding="utf-8") if brief_path.is_file() else ""
+        slug = args.slug or slugify(f"research packet {args.topic}")
+        tags = args.tags or "sam,hermes,research-packet"
+        gbrain_args = [
+            "run",
+            "gbrain-curator",
+            "--title",
+            f"Research Packet: {args.topic}",
+            "--slug",
+            slug,
+            "--tags",
+            tags,
+            "--content",
+            content,
+            "--eval",
+            "gbrain-curation",
+            "--write",
+        ]
+        append_action(run_dir, {"event": "packet-gbrain-started", "slug": slug})
+        gbrain_code, gbrain_payload, gbrain_stdout, gbrain_stderr = run_child_runner(gbrain_args)
+        (run_dir / "gbrain-stdout.txt").write_text(gbrain_stdout, encoding="utf-8")
+        (run_dir / "gbrain-stderr.txt").write_text(gbrain_stderr, encoding="utf-8")
+        gbrain_run = gbrain_payload.get("run_dir") if gbrain_payload else None
+        append_action(run_dir, {"event": "packet-gbrain-complete", "returncode": gbrain_code, "run_dir": gbrain_run})
+
+    request = {
+        "workflow": "research-packet",
+        "eval": eval_id,
+        "topic": args.topic,
+        "domain": args.domain,
+        "database": args.database,
+        "limit": args.limit,
+        "write": args.write,
+    }
+    write_json(run_dir / "request.json", request)
+    (run_dir / "request.md").write_text(
+        "\n".join(
+            [
+                "# Run Request",
+                "",
+                "- Workflow: research-packet",
+                f"- Topic: {args.topic}",
+                f"- Domain: {args.domain}",
+                f"- Database: {args.database}",
+                f"- Limit: {args.limit}",
+                f"- GBrain write: {args.write}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    packet_summary_path = run_dir / "packet-summary.md"
+    packet_summary_path.write_text(
+        "\n".join(
+            [
+                "# Research Packet Summary",
+                "",
+                f"- Topic: {args.topic}",
+                f"- Domain: {args.domain}",
+                "",
+                "## Workflow Runs",
+                "",
+                f"- Literature scan: `{scan_run}`",
+                f"- Research brief: `{brief_run}`",
+                f"- GBrain curator: `{gbrain_run}`" if gbrain_run else "- GBrain curator: not requested",
+                "",
+                "## Outputs",
+                "",
+                f"- Source table: `{Path(scan_run) / 'source-table.md'}`" if scan_run else "- Source table: unavailable",
+                f"- Brief: `{Path(brief_run) / 'brief.md'}`" if brief_run else "- Brief: unavailable",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    artifact: dict[str, Any] = {
+        "topic": args.topic,
+        "domain": args.domain,
+        "scan_run": scan_run,
+        "brief_run": brief_run,
+        "gbrain_run": gbrain_run,
+        "scan_passed": bool(scan_payload and scan_payload.get("passed") and scan_code == 0),
+        "brief_passed": bool(brief_payload and brief_payload.get("passed") and brief_code == 0),
+        "write_requested": args.write,
+        "packet_summary_path": str(packet_summary_path),
+    }
+    write_json(run_dir / "artifacts.json", artifact)
+    eval_result = evaluate_research_packet(eval_def, artifact)
+    write_json(run_dir / "eval-result.json", eval_result)
+    write_run_summary(
+        run_dir,
+        "research-packet",
+        eval_result,
+        [
+            f"- Scan run: `{scan_run}`",
+            f"- Brief run: `{brief_run}`",
+            f"- GBrain run: `{gbrain_run}`" if gbrain_run else "- GBrain run: none",
+        ],
+    )
+
+    print(json.dumps({"run_dir": str(run_dir), "passed": eval_result["passed"], "scan_run": scan_run, "brief_run": brief_run}, indent=2))
     return 0 if eval_result["passed"] else 2
 
 
@@ -2313,6 +2827,7 @@ def main() -> int:
             "patch-proposal",
             "research-brief",
             "literature-scan",
+            "research-packet",
         ],
     )
     run_parser.add_argument("--path", help="Folder path to analyze")
@@ -2339,12 +2854,15 @@ def main() -> int:
     run_parser.add_argument("--topic", help="Topic for research-brief")
     run_parser.add_argument("--audience", default="Shawn", help="Audience for research-brief")
     run_parser.add_argument("--context", help="Optional newline-separated context notes for research-brief")
+    run_parser.add_argument("--scan-run", help="Existing literature-scan run directory for research-brief")
     run_parser.add_argument("--domain", default="general", help="Research domain for literature-scan")
     run_parser.add_argument("--limit", type=int, default=8, help="Maximum sources for literature-scan")
     run_parser.add_argument("--database", choices=["openalex", "pubmed"], default="openalex", help="Live database for literature-scan")
     run_parser.add_argument("--fixture", help="Local JSON fixture for literature-scan instead of live lookup")
     run_parser.add_argument("--enrich-crossref", action="store_true", help="Enrich DOI-bearing literature-scan sources with Crossref metadata")
     run_parser.add_argument("--crossref-fixture", help="Local Crossref JSON fixture for deterministic enrichment")
+    run_parser.add_argument("--enrich-semantic-scholar", action="store_true", help="Enrich literature-scan sources with Semantic Scholar citation context")
+    run_parser.add_argument("--semantic-scholar-fixture", help="Local Semantic Scholar JSON fixture for deterministic citation enrichment")
 
     cleanup_parser = subparsers.add_parser("cleanup-runs", help="List or delete old run folders")
     cleanup_parser.add_argument("--keep", type=int, default=100, help="Always keep this many newest run folders")
@@ -2391,6 +2909,10 @@ def main() -> int:
         if not args.topic:
             parser.error("literature-scan requires --topic")
         return run_literature_scan(args)
+    if args.command == "run" and args.workflow == "research-packet":
+        if not args.topic:
+            parser.error("research-packet requires --topic")
+        return run_research_packet(args)
     parser.error("unsupported command")
     return 2
 

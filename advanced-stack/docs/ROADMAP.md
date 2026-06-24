@@ -30,7 +30,9 @@ Last updated: 2026-06-24
 - [x] Add `markdown-pdf-export` workflow support.
 - [x] Add `gbrain-curator` workflow support.
 - [x] Add `research-brief` workflow support.
-- [x] Add `literature-scan` workflow support with OpenAlex, PubMed, and optional Crossref enrichment.
+- [x] Add `literature-scan` workflow support with OpenAlex, PubMed, Crossref enrichment, and Semantic Scholar citation context.
+- [x] Add scan-backed `research-brief` workflow support.
+- [x] Add `research-packet` workflow support.
 - [x] Add `patch-proposal` workflow support.
 - [x] Add guarded self-improvement worktree evaluation.
 - [x] Add dry-run-first run folder cleanup.
@@ -45,6 +47,8 @@ Last updated: 2026-06-24
 - [x] Add safety checks for secrets and forbidden paths.
 - [x] Add research brief regression tests.
 - [x] Add literature scan and Crossref fixture regression tests.
+- [x] Add Semantic Scholar citation-context fixture regression tests.
+- [x] Add research packet regression tests.
 - [x] Add self-improvement worktree regression tests.
 - [x] Add run-retention cleanup regression tests.
 - [ ] Add opt-in GBrain write regression test.
@@ -67,7 +71,10 @@ Last updated: 2026-06-24
 - [x] Record search strategy, source table, evidence map, limitations, and follow-up questions.
 - [x] Add optional Crossref DOI metadata enrichment.
 - [x] Add PubMed/NCBI connector for biomedical topics.
-- [ ] Add Semantic Scholar connector for citation context.
+- [x] Add Semantic Scholar connector for citation context.
+- [x] Connect literature-scan output directly into research-brief.
+- [x] Add research-packet workflow that runs scan to brief to optional GBrain note.
+- [ ] Add arXiv connector for preprints.
 
 ## Decisions
 

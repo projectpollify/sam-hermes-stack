@@ -42,7 +42,17 @@
       "id": "crossref-failures-logged",
       "type": "process",
       "description": "When Crossref enrichment is requested, failures are logged without failing the whole scan."
+    },
+    {
+      "id": "semantic-scholar-enrichment",
+      "type": "artifact",
+      "description": "When requested, citation context is enriched from Semantic Scholar and written to semantic-scholar-enrichment.json."
+    },
+    {
+      "id": "semantic-scholar-failures-logged",
+      "type": "process",
+      "description": "When Semantic Scholar enrichment is requested, failures are logged without failing the whole scan."
     }
   ],
-  "pass_threshold": 6
+  "pass_threshold": 8
 }

@@ -25,6 +25,16 @@ sam-runner run research-brief \
   --context "GBrain is already installed for Hermes\nModernClaw should stay beginner-facing"
 ```
 
+From a literature scan:
+
+```bash
+sam-runner run research-brief \
+  --topic "Local agent memory systems" \
+  --audience "Shawn" \
+  --scan-run /path/to/literature-scan-run \
+  --eval research-brief
+```
+
 ## Outputs
 
 - `brief.md`
@@ -38,6 +48,7 @@ sam-runner run research-brief \
 
 - Name assumptions directly.
 - Do not imply external verification if the runner did not browse or inspect sources.
+- Use `--scan-run` when a literature-scan run already exists.
 - Separate context, analysis, open questions, and next actions.
 - Prefer primary sources in later follow-up research.
 

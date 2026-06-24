@@ -10,5 +10,6 @@ This category is for the infrastructure stack that does not belong in beginner-f
 - Markdown/PDF artifact creation
 - structured research briefs
 - scholarly literature scans
+- source-backed research packets
 - local evaluation harnesses
 - gated self-improvement experiments

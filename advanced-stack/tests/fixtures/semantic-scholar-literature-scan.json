@@ -1,0 +1,38 @@
+{
+  "items": [
+    {
+      "doi": "10.1234/peer.reviewed.1",
+      "paperId": "s2-local-memory-001",
+      "title": "Retrieval Augmented Memory for Local Agents",
+      "url": "https://www.semanticscholar.org/paper/s2-local-memory-001",
+      "citationCount": 42,
+      "influentialCitationCount": 7,
+      "references": [
+        {
+          "paperId": "s2-reference-001",
+          "title": "Local-First Software",
+          "year": 2019,
+          "citationCount": 600
+        }
+      ],
+      "citations": [
+        {
+          "paperId": "s2-citation-001",
+          "title": "Agent Memory Systems in Practice",
+          "year": 2025,
+          "citationCount": 12
+        }
+      ]
+    },
+    {
+      "doi": "10.48550/arxiv.2401.00001",
+      "paperId": "s2-edge-agents-002",
+      "title": "Edge Agent Memory Benchmarks",
+      "url": "https://www.semanticscholar.org/paper/s2-edge-agents-002",
+      "citationCount": 11,
+      "influentialCitationCount": 2,
+      "references": [],
+      "citations": []
+    }
+  ]
+}
