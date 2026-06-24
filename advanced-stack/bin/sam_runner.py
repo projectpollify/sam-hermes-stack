@@ -9,6 +9,7 @@ and scores the output against an eval definition.
 from __future__ import annotations
 
 import argparse
+import difflib
 import fnmatch
 import json
 import os
@@ -648,6 +649,215 @@ def evaluate_patch_in_worktree(run_dir: Path, patch_file: Path, target: str) -> 
     return artifact
 
 
+def build_markdown_error_handling_patch() -> tuple[str, str]:
+    baseline = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "show", "HEAD:advanced-stack/bin/sam_runner.py"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if baseline.returncode != 0:
+        detail = (baseline.stderr or baseline.stdout or "unknown git show failure").strip()
+        raise ValueError(f"failed to read HEAD baseline for patch generation: {detail}")
+    original = baseline.stdout
+    updated = original
+    replacements = [
+        (
+            '''    artifact: dict[str, Any] = {
+        "pdf_requested": args.pdf,
+        "markdown_path": None,
+        "pdf_path": None,
+        "summary_path": str(run_dir / "summary.md"),
+    }
+''',
+            '''    artifact: dict[str, Any] = {
+        "pdf_requested": args.pdf,
+        "markdown_path": None,
+        "pdf_path": None,
+        "summary_path": str(run_dir / "summary.md"),
+        "errors": [],
+    }
+''',
+        ),
+        (
+            '''            else:
+                artifact["pdf_path"] = str(pdf_path)
+                append_action(run_dir, {"event": "pdf-failed", "detail": detail})
+''',
+            '''            else:
+                artifact["pdf_path"] = str(pdf_path)
+                artifact["errors"].append({"stage": "pdf-export", "detail": detail})
+                append_action(run_dir, {"event": "pdf-failed", "detail": detail})
+''',
+        ),
+        (
+            '''    else:
+        append_action(run_dir, {"event": "workflow-denied", "reason": policy_decision.reason})
+''',
+            '''    else:
+        artifact["errors"].append({"stage": "source-read", "detail": policy_decision.reason})
+        append_action(run_dir, {"event": "workflow-denied", "reason": policy_decision.reason})
+''',
+        ),
+        (
+            '''    if args.pdf:
+        extra_lines.append(f"- PDF path: `{artifact.get('pdf_path')}`")
+        if artifact.get("pdf_status"):
+            extra_lines.append(f"- PDF status: {artifact['pdf_status']['detail']}")
+''',
+            '''    if args.pdf:
+        extra_lines.append(f"- PDF path: `{artifact.get('pdf_path')}`")
+        if artifact.get("pdf_status"):
+            extra_lines.append(f"- PDF status: {artifact['pdf_status']['detail']}")
+    if artifact.get("errors"):
+        extra_lines.append(f"- Errors: {len(artifact['errors'])}")
+''',
+        ),
+    ]
+    for old, new in replacements:
+        if old not in updated:
+            raise ValueError("patch template no longer matches sam_runner.py")
+        updated = updated.replace(old, new, 1)
+
+    diff = difflib.unified_diff(
+        original.splitlines(keepends=True),
+        updated.splitlines(keepends=True),
+        fromfile="a/advanced-stack/bin/sam_runner.py",
+        tofile="b/advanced-stack/bin/sam_runner.py",
+    )
+    return "".join(diff), "Adds structured Markdown/PDF export error details to artifacts.json and summary.md."
+
+
+def generate_candidate_patch(target: str, proposal: str) -> tuple[str | None, str, list[str]]:
+    normalized = f"{target} {proposal}".lower()
+    if "markdown" in normalized and "error" in normalized:
+        patch_text, summary = build_markdown_error_handling_patch()
+        return patch_text, summary, [
+            "Patch is limited to the runner's markdown-pdf-export artifact reporting.",
+            "Candidate must pass the baseline regression suite before review.",
+            "Human review is still required before applying to main.",
+        ]
+    return None, "No deterministic patch generator matched this proposal.", [
+        "Unsupported proposals should be manually turned into a patch before worktree evaluation.",
+        "Do not guess broad code changes from vague requests.",
+    ]
+
+
+def run_patch_proposal(args: argparse.Namespace) -> int:
+    run_dir = create_run_dir("patch-proposal")
+    append_action(run_dir, {"event": "run-created", "run_dir": str(run_dir)})
+    patch_text, summary, risks = generate_candidate_patch(args.target, args.proposal)
+    patch_path = run_dir / "candidate.patch"
+    proposal_path = run_dir / "proposal.md"
+    risk_path = run_dir / "risk-review.md"
+    test_command_path = run_dir / "recommended-test-command.md"
+
+    request = {
+        "workflow": "patch-proposal",
+        "target": args.target,
+        "proposal": args.proposal,
+        "patch_generated": patch_text is not None,
+    }
+    write_json(run_dir / "request.json", request)
+    (run_dir / "request.md").write_text(
+        "\n".join(
+            [
+                "# Run Request",
+                "",
+                "- Workflow: patch-proposal",
+                f"- Target: `{args.target}`",
+                f"- Proposal: {args.proposal}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    if patch_text:
+        patch_path.write_text(patch_text, encoding="utf-8")
+        append_action(run_dir, {"event": "candidate-patch-written", "path": str(patch_path)})
+    else:
+        patch_path.write_text("", encoding="utf-8")
+        append_action(run_dir, {"event": "candidate-patch-not-generated", "reason": summary})
+
+    proposal_path.write_text(
+        "\n".join(
+            [
+                "# Patch Proposal",
+                "",
+                "## Target",
+                "",
+                args.target,
+                "",
+                "## Proposal",
+                "",
+                args.proposal,
+                "",
+                "## Generated Patch",
+                "",
+                f"- Patch generated: {patch_text is not None}",
+                f"- Candidate patch: `{patch_path}`",
+                f"- Summary: {summary}",
+                "",
+                "## Approval Gate",
+                "",
+                "Human approval is required before this patch is applied to the main worktree, merged, pushed, deployed, or used for destructive cleanup.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    risk_path.write_text("# Risk Review\n\n" + markdown_list(risks), encoding="utf-8")
+    test_command_path.write_text(
+        "\n".join(
+            [
+                "# Recommended Test Command",
+                "",
+                "```bash",
+                "sam-runner run self-improvement-loop \\",
+                f"  --target {args.target} \\",
+                '  --proposal "Evaluate generated patch proposal" \\',
+                "  --execute-worktree \\",
+                f"  --patch-file {patch_path}",
+                "```",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    artifacts = {
+        "target": args.target,
+        "proposal": args.proposal,
+        "patch_generated": patch_text is not None,
+        "candidate_patch_path": str(patch_path),
+        "proposal_path": str(proposal_path),
+        "risk_review_path": str(risk_path),
+        "recommended_test_command_path": str(test_command_path),
+        "summary": summary,
+        "human_approval_required": True,
+    }
+    write_json(run_dir / "artifacts.json", artifacts)
+    (run_dir / "summary.md").write_text(
+        "\n".join(
+            [
+                "# Run Summary",
+                "",
+                "- Workflow: patch-proposal",
+                f"- Target: `{args.target}`",
+                f"- Patch generated: {patch_text is not None}",
+                f"- Candidate patch: `{patch_path}`",
+                "- Human approval required: True",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    print(json.dumps({"run_dir": str(run_dir), "patch_generated": patch_text is not None}, indent=2))
+    return 0 if patch_text else 2
+
+
 def evaluate_self_improvement(eval_def: dict[str, Any], artifact: dict[str, Any]) -> dict[str, Any]:
     criteria_results = []
     proposal_path = Path(artifact.get("proposal_path") or "")
@@ -1168,7 +1378,7 @@ def main() -> int:
     run_parser = subparsers.add_parser("run", help="Run one named workflow")
     run_parser.add_argument(
         "workflow",
-        choices=["folder-analysis", "markdown-pdf-export", "gbrain-curator", "self-improvement-loop"],
+        choices=["folder-analysis", "markdown-pdf-export", "gbrain-curator", "self-improvement-loop", "patch-proposal"],
     )
     run_parser.add_argument("--path", help="Folder path to analyze")
     run_parser.add_argument("--eval", help="Eval id from evals/<id>.json")
@@ -1215,6 +1425,12 @@ def main() -> int:
         if not args.proposal:
             parser.error("self-improvement-loop requires --proposal")
         return run_self_improvement_loop(args)
+    if args.command == "run" and args.workflow == "patch-proposal":
+        if not args.target:
+            parser.error("patch-proposal requires --target")
+        if not args.proposal:
+            parser.error("patch-proposal requires --proposal")
+        return run_patch_proposal(args)
     parser.error("unsupported command")
     return 2
 

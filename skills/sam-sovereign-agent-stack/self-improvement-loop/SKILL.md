@@ -7,7 +7,7 @@ description: Use only for gated Sam/Hermes self-improvement experiments that mod
 
 This is the most restricted skill in the stack. Use it only after a workflow has a working eval harness.
 
-The default mode is proposal-only. Worktree execution is opt-in and requires an explicit patch file.
+The default mode is proposal-only. Worktree execution is opt-in and requires an explicit patch file. When Shawn asks the system to generate a patch, use `patch-proposal` first and then evaluate the resulting `candidate.patch`.
 
 ## Hard Rules
 
@@ -21,7 +21,7 @@ The default mode is proposal-only. Worktree execution is opt-in and requires an 
 
 1. Define the target metric and baseline score.
 2. Run proposal-only mode first unless Shawn explicitly asks for worktree evaluation.
-3. For worktree evaluation, create or receive a bounded patch file.
+3. For worktree evaluation, create a bounded patch with `patch-proposal` or receive a patch file from Shawn.
 4. Run `sam-runner run self-improvement-loop --execute-worktree --patch-file <patch>`.
 5. Confirm the runner created an isolated candidate worktree.
 6. Compare baseline and candidate scorecards.
@@ -45,6 +45,14 @@ sam-runner run self-improvement-loop \
   --proposal "Evaluate a bounded runner patch" \
   --execute-worktree \
   --patch-file /path/to/change.patch
+```
+
+Generated patch proposal:
+
+```bash
+sam-runner run patch-proposal \
+  --target runner \
+  --proposal "Improve markdown export error handling"
 ```
 
 ## Stop Conditions

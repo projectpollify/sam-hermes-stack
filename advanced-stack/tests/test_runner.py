@@ -276,6 +276,67 @@ new file mode 100644
                     check=False,
                 )
 
+    @unittest.skipIf(
+        os.environ.get("SAM_RUNNER_SKIP_SELF_IMPROVEMENT_TEST") == "1",
+        "skip recursive self-improvement baseline",
+    )
+    def test_patch_proposal_generates_patch_and_worktree_evaluates_it(self) -> None:
+        proposal = self.run_runner(
+            "run",
+            "patch-proposal",
+            "--target",
+            "runner",
+            "--proposal",
+            "Improve markdown export error handling",
+        )
+        artifacts = proposal.read_json("artifacts.json")
+        patch_path = Path(artifacts["candidate_patch_path"])
+
+        self.assertTrue(artifacts["patch_generated"])
+        self.assertTrue(patch_path.is_file())
+        self.assertIn('"errors": []', patch_path.read_text(encoding="utf-8"))
+
+        evaluated = self.run_runner(
+            "run",
+            "self-improvement-loop",
+            "--target",
+            "runner",
+            "--proposal",
+            "Evaluate generated markdown error handling patch",
+            "--eval",
+            "self-improvement",
+            "--execute-worktree",
+            "--patch-file",
+            str(patch_path),
+        )
+        evaluated_artifacts = evaluated.read_json("artifacts.json")
+        worktree = evaluated_artifacts["worktree"]
+        worktree_path = Path(worktree["worktree_path"])
+
+        try:
+            self.assertEqual(evaluated_artifacts["mode"], "worktree-evaluation")
+            self.assertTrue(worktree["patch_applied"])
+            self.assertTrue(worktree["candidate_tests_completed"])
+            self.assertTrue(worktree["candidate_tests_passed"])
+            candidate_runner = worktree_path / "advanced-stack" / "bin" / "sam_runner.py"
+            self.assertIn('"errors": []', candidate_runner.read_text(encoding="utf-8"))
+        finally:
+            if worktree_path.exists():
+                subprocess.run(
+                    ["git", "-C", str(REPO_ROOT), "worktree", "remove", "--force", str(worktree_path)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+            branch = worktree.get("branch")
+            if branch:
+                subprocess.run(
+                    ["git", "-C", str(REPO_ROOT), "branch", "-D", branch],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+
 
 def is_relative_to(path: Path, root: Path) -> bool:
     try:

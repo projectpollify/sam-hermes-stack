@@ -102,11 +102,13 @@ It can:
 - curate proposed GBrain notes
 - score outputs against local evals
 - create self-improvement proposals
+- create deterministic patch proposals for supported narrow changes
 - evaluate patch files in an isolated worktree when explicitly requested
 
 It should not yet:
 
 - auto-generate patches from vague goals
+- generate arbitrary code patches without a known patch family
 - merge its own changes
 - push to remotes
 - rewrite memory without review
