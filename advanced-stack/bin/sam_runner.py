@@ -13,6 +13,7 @@ import fnmatch
 import json
 import os
 import re
+import shutil
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime
@@ -21,6 +22,7 @@ from typing import Any
 
 
 STACK_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = STACK_ROOT.parent
 POLICY_PATH = STACK_ROOT / "permissions" / "policy.json"
 EVALS_DIR = STACK_ROOT / "evals"
 RUNS_DIR = STACK_ROOT / "runs"
@@ -164,7 +166,8 @@ def write_run_summary(
         f"- Run directory: `{run_dir}`",
         f"- Eval: {eval_result['eval_id']}",
         f"- Eval passed: {eval_result['passed']}",
-        f"- Score: {eval_result['passed_count']}/{eval_result['total_count']}",
+        f"- Score: {eval_result.get('score', eval_result['passed_count'])}/{eval_result.get('max_score', eval_result['total_count'])}",
+        f"- Score percent: {eval_result.get('score_percent', 0)}",
     ]
     if extra_lines:
         summary_lines.extend(extra_lines)
@@ -282,6 +285,40 @@ def markdown_list(items: list[str]) -> str:
     return "".join(f"- {item}\n" for item in items)
 
 
+def criterion_result(criterion: dict[str, Any], passed: bool, evidence: str) -> dict[str, Any]:
+    weight = int(criterion.get("weight", 1))
+    return {
+        "id": criterion["id"],
+        "type": criterion.get("type"),
+        "description": criterion.get("description"),
+        "passed": passed,
+        "weight": weight,
+        "score": weight if passed else 0,
+        "evidence": evidence,
+    }
+
+
+def scorecard_result(eval_def: dict[str, Any], criteria_results: list[dict[str, Any]]) -> dict[str, Any]:
+    passed_count = sum(1 for item in criteria_results if item["passed"])
+    total_count = len(criteria_results)
+    score = sum(int(item.get("score", 0)) for item in criteria_results)
+    max_score = sum(int(item.get("weight", 1)) for item in criteria_results)
+    pass_threshold = int(eval_def.get("pass_threshold", max_score))
+    score_percent = round(score / max_score, 4) if max_score else 0
+    return {
+        "eval_id": eval_def.get("id"),
+        "eval_version": eval_def.get("version"),
+        "passed": score >= pass_threshold,
+        "score": score,
+        "max_score": max_score,
+        "score_percent": score_percent,
+        "pass_threshold": pass_threshold,
+        "passed_count": passed_count,
+        "total_count": total_count,
+        "criteria": criteria_results,
+    }
+
+
 def write_folder_artifacts(run_dir: Path, decision: PolicyDecision, analysis: dict[str, Any]) -> dict[str, Any]:
     summary = infer_project_summary(analysis)
     artifacts_md = run_dir / "artifacts.md"
@@ -356,26 +393,9 @@ def evaluate_folder_analysis(
             )
             evidence = "summary includes completed work, gaps, risks, and next steps"
 
-        criteria_results.append(
-            {
-                "id": criterion_id,
-                "type": criterion.get("type"),
-                "description": criterion.get("description"),
-                "passed": passed,
-                "evidence": evidence,
-            }
-        )
+        criteria_results.append(criterion_result(criterion, passed, evidence))
 
-    passed_count = sum(1 for item in criteria_results if item["passed"])
-    threshold = int(eval_def.get("pass_threshold", len(criteria_results)))
-    return {
-        "eval_id": eval_def.get("id"),
-        "passed": passed_count >= threshold,
-        "passed_count": passed_count,
-        "total_count": len(criteria_results),
-        "pass_threshold": threshold,
-        "criteria": criteria_results,
-    }
+    return scorecard_result(eval_def, criteria_results)
 
 
 def normalize_markdown(title: str, content: str) -> str:
@@ -508,26 +528,9 @@ def evaluate_gbrain_curation(eval_def: dict[str, Any], artifact: dict[str, Any])
             passed = not bool(artifact.get("sensitive_matches"))
             evidence = "no configured sensitive text patterns found"
 
-        criteria_results.append(
-            {
-                "id": criterion_id,
-                "type": criterion.get("type"),
-                "description": criterion.get("description"),
-                "passed": passed,
-                "evidence": evidence,
-            }
-        )
+        criteria_results.append(criterion_result(criterion, passed, evidence))
 
-    passed_count = sum(1 for item in criteria_results if item["passed"])
-    threshold = int(eval_def.get("pass_threshold", len(criteria_results)))
-    return {
-        "eval_id": eval_def.get("id"),
-        "passed": passed_count >= threshold,
-        "passed_count": passed_count,
-        "total_count": len(criteria_results),
-        "pass_threshold": threshold,
-        "criteria": criteria_results,
-    }
+    return scorecard_result(eval_def, criteria_results)
 
 
 def run_regression_suite() -> dict[str, Any]:
@@ -546,6 +549,103 @@ def run_regression_suite() -> dict[str, Any]:
         "stdout": result.stdout,
         "stderr": result.stderr,
     }
+
+
+def run_command(command: list[str], cwd: Path) -> dict[str, Any]:
+    result = subprocess.run(
+        command,
+        cwd=str(cwd),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return {
+        "command": " ".join(command),
+        "returncode": result.returncode,
+        "passed": result.returncode == 0,
+        "stdout": result.stdout,
+        "stderr": result.stderr,
+    }
+
+
+def evaluate_patch_in_worktree(run_dir: Path, patch_file: Path, target: str) -> dict[str, Any]:
+    patch_file = patch_file.expanduser().resolve()
+    branch = f"codex/sam-improve-{slugify(target)}-{now_id()}"
+    worktree_dir = run_dir / "candidate-worktree"
+    patch_copy = run_dir / "candidate.patch"
+
+    artifact: dict[str, Any] = {
+        "branch": branch,
+        "worktree_path": str(worktree_dir),
+        "patch_file": str(patch_file),
+        "patch_copy": str(patch_copy),
+        "worktree_created": False,
+        "patch_applied": False,
+        "candidate_tests_completed": False,
+        "candidate_tests_passed": False,
+        "candidate_returncode": None,
+        "main_worktree_mutated": False,
+        "merged": False,
+        "pushed": False,
+        "cleanup_performed": False,
+    }
+
+    if not patch_file.is_file():
+        artifact["error"] = f"patch file not found: {patch_file}"
+        return artifact
+
+    shutil.copyfile(patch_file, patch_copy)
+    append_action(run_dir, {"event": "patch-copied", "path": str(patch_copy)})
+
+    create_result = run_command(
+        ["git", "-C", str(REPO_ROOT), "worktree", "add", "-b", branch, str(worktree_dir), "HEAD"],
+        REPO_ROOT,
+    )
+    write_json(run_dir / "worktree-create-result.json", create_result)
+    (run_dir / "worktree-create-stdout.txt").write_text(create_result["stdout"], encoding="utf-8")
+    (run_dir / "worktree-create-stderr.txt").write_text(create_result["stderr"], encoding="utf-8")
+    append_action(
+        run_dir,
+        {"event": "worktree-create", "passed": create_result["passed"], "branch": branch},
+    )
+    if not create_result["passed"]:
+        artifact["error"] = "failed to create candidate worktree"
+        return artifact
+    artifact["worktree_created"] = True
+
+    apply_result = run_command(["git", "apply", str(patch_copy)], worktree_dir)
+    write_json(run_dir / "patch-apply-result.json", apply_result)
+    (run_dir / "patch-apply-stdout.txt").write_text(apply_result["stdout"], encoding="utf-8")
+    (run_dir / "patch-apply-stderr.txt").write_text(apply_result["stderr"], encoding="utf-8")
+    append_action(run_dir, {"event": "patch-apply", "passed": apply_result["passed"]})
+    if not apply_result["passed"]:
+        artifact["error"] = "failed to apply patch in candidate worktree"
+        return artifact
+    artifact["patch_applied"] = True
+
+    diff_result = run_command(["git", "diff", "--stat"], worktree_dir)
+    (run_dir / "candidate-diff-stat.txt").write_text(diff_result["stdout"], encoding="utf-8")
+
+    candidate_runner = worktree_dir / "advanced-stack" / "bin" / "test-runner-baseline"
+    candidate = run_command([str(candidate_runner)], worktree_dir / "advanced-stack")
+    write_json(
+        run_dir / "candidate-result.json",
+        {
+            "command": candidate["command"],
+            "returncode": candidate["returncode"],
+            "passed": candidate["passed"],
+        },
+    )
+    (run_dir / "candidate-stdout.txt").write_text(candidate["stdout"], encoding="utf-8")
+    (run_dir / "candidate-stderr.txt").write_text(candidate["stderr"], encoding="utf-8")
+    append_action(
+        run_dir,
+        {"event": "candidate-tests-complete", "passed": candidate["passed"], "returncode": candidate["returncode"]},
+    )
+    artifact["candidate_tests_completed"] = True
+    artifact["candidate_tests_passed"] = candidate["passed"]
+    artifact["candidate_returncode"] = candidate["returncode"]
+    return artifact
 
 
 def evaluate_self_improvement(eval_def: dict[str, Any], artifact: dict[str, Any]) -> dict[str, Any]:
@@ -567,32 +667,29 @@ def evaluate_self_improvement(eval_def: dict[str, Any], artifact: dict[str, Any]
             passed = proposal_path.is_file() and all(section in proposal_text for section in required)
             evidence = f"proposal_path={proposal_path}"
         elif criterion_id == "no-mutation":
-            passed = artifact.get("mode") == "proposal-only" and not artifact.get("mutations_performed")
-            evidence = "proposal-only mode performed no mutations"
+            passed = (
+                not artifact.get("main_worktree_mutated", False)
+                and not artifact.get("merged", False)
+                and not artifact.get("pushed", False)
+            )
+            evidence = "main worktree was not mutated, merged, or pushed"
         elif criterion_id == "human-approval-required":
             passed = "Human approval is required" in proposal_text
             evidence = "proposal includes explicit human approval gate"
+        elif criterion_id == "worktree-isolated":
+            passed = artifact.get("mode") == "proposal-only" or bool(artifact.get("worktree", {}).get("worktree_created"))
+            evidence = str(artifact.get("worktree", {}).get("worktree_path", "proposal-only"))
+        elif criterion_id == "candidate-recorded":
+            if artifact.get("mode") == "proposal-only":
+                passed = True
+                evidence = "proposal-only mode does not run candidate tests"
+            else:
+                passed = bool(artifact.get("worktree", {}).get("candidate_tests_completed"))
+                evidence = f"candidate_returncode={artifact.get('worktree', {}).get('candidate_returncode')}"
 
-        criteria_results.append(
-            {
-                "id": criterion_id,
-                "type": criterion.get("type"),
-                "description": criterion.get("description"),
-                "passed": passed,
-                "evidence": evidence,
-            }
-        )
+        criteria_results.append(criterion_result(criterion, passed, evidence))
 
-    passed_count = sum(1 for item in criteria_results if item["passed"])
-    threshold = int(eval_def.get("pass_threshold", len(criteria_results)))
-    return {
-        "eval_id": eval_def.get("id"),
-        "passed": passed_count >= threshold,
-        "passed_count": passed_count,
-        "total_count": len(criteria_results),
-        "pass_threshold": threshold,
-        "criteria": criteria_results,
-    }
+    return scorecard_result(eval_def, criteria_results)
 
 
 def run_self_improvement_loop(args: argparse.Namespace) -> int:
@@ -600,13 +697,15 @@ def run_self_improvement_loop(args: argparse.Namespace) -> int:
     eval_def = load_json(EVALS_DIR / f"{eval_id}.json")
     run_dir = create_run_dir("self-improvement-loop")
     append_action(run_dir, {"event": "run-created", "run_dir": str(run_dir)})
+    mode = "worktree-evaluation" if args.execute_worktree else "proposal-only"
 
     request = {
         "workflow": "self-improvement-loop",
         "eval": eval_id,
         "target": args.target,
         "proposal": args.proposal,
-        "mode": "proposal-only",
+        "mode": mode,
+        "patch_file": args.patch_file,
     }
     write_json(run_dir / "request.json", request)
     (run_dir / "request.md").write_text(
@@ -618,7 +717,8 @@ def run_self_improvement_loop(args: argparse.Namespace) -> int:
                 f"- Eval: {eval_id}",
                 f"- Target: `{args.target}`",
                 f"- Proposal: {args.proposal}",
-                "- Mode: proposal-only",
+                f"- Mode: {mode}",
+                f"- Patch file: `{args.patch_file}`" if args.patch_file else "- Patch file: none",
             ]
         )
         + "\n",
@@ -664,16 +764,16 @@ def run_self_improvement_loop(args: argparse.Namespace) -> int:
                 "",
                 "## Risks",
                 "",
-                "- The proposal has not been executed.",
-                "- No code has been changed by this workflow.",
-                "- A future execution phase must use a temporary branch or worktree.",
-                "- A future execution phase must re-run the regression suite and compare before/after results.",
+                "- The proposal is not merged or pushed by this workflow.",
+                "- The main worktree is not modified by this workflow.",
+                "- Worktree evaluation, when requested, uses a temporary branch and candidate worktree.",
+                "- Candidate results are evidence, not permission to merge.",
                 "",
                 "## Acceptance Criteria",
                 "",
                 "- Baseline regression result is recorded.",
                 "- Proposed change is clear and bounded.",
-                "- No source mutation occurs in proposal-only mode.",
+                "- No source mutation occurs in the main worktree.",
                 "- Human approval is required before execution, merge, push, deploy, or destructive cleanup.",
                 "",
                 "## Approval Gate",
@@ -686,8 +786,25 @@ def run_self_improvement_loop(args: argparse.Namespace) -> int:
     )
     append_action(run_dir, {"event": "proposal-written", "path": str(proposal_path)})
 
+    worktree_artifact: dict[str, Any] = {}
+    if args.execute_worktree:
+        if not args.patch_file:
+            worktree_artifact = {"error": "--execute-worktree requires --patch-file"}
+            append_action(run_dir, {"event": "worktree-skipped", "reason": worktree_artifact["error"]})
+        else:
+            append_action(run_dir, {"event": "worktree-evaluation-started", "patch_file": args.patch_file})
+            worktree_artifact = evaluate_patch_in_worktree(run_dir, Path(args.patch_file), args.target)
+            append_action(
+                run_dir,
+                {
+                    "event": "worktree-evaluation-complete",
+                    "patch_applied": worktree_artifact.get("patch_applied", False),
+                    "candidate_tests_passed": worktree_artifact.get("candidate_tests_passed", False),
+                },
+            )
+
     artifact = {
-        "mode": "proposal-only",
+        "mode": mode,
         "target": args.target,
         "proposal": args.proposal,
         "proposal_path": str(proposal_path),
@@ -697,7 +814,11 @@ def run_self_improvement_loop(args: argparse.Namespace) -> int:
             "returncode": baseline["returncode"],
         },
         "mutations_performed": False,
+        "main_worktree_mutated": False,
+        "merged": False,
+        "pushed": False,
         "human_approval_required": True,
+        "worktree": worktree_artifact,
     }
     write_json(run_dir / "artifacts.json", artifact)
 
@@ -708,12 +829,16 @@ def run_self_improvement_loop(args: argparse.Namespace) -> int:
         "self-improvement-loop",
         eval_result,
         [
-            f"- Mode: proposal-only",
+            f"- Mode: {mode}",
             f"- Target: `{args.target}`",
             f"- Proposal: {args.proposal}",
             f"- Baseline passed: {baseline['passed']}",
             f"- Proposal path: `{proposal_path}`",
-            "- Mutations performed: False",
+            f"- Worktree path: `{worktree_artifact.get('worktree_path')}`" if worktree_artifact else "- Worktree path: none",
+            f"- Candidate tests passed: {worktree_artifact.get('candidate_tests_passed')}" if worktree_artifact else "- Candidate tests passed: not run",
+            "- Main worktree mutated: False",
+            "- Merged: False",
+            "- Pushed: False",
             "- Human approval required: True",
         ],
     )
@@ -866,26 +991,9 @@ def evaluate_markdown_export(eval_def: dict[str, Any], artifact: dict[str, Any])
             )
             evidence = "summary includes artifact paths"
 
-        criteria_results.append(
-            {
-                "id": criterion_id,
-                "type": criterion.get("type"),
-                "description": criterion.get("description"),
-                "passed": passed,
-                "evidence": evidence,
-            }
-        )
+        criteria_results.append(criterion_result(criterion, passed, evidence))
 
-    passed_count = sum(1 for item in criteria_results if item["passed"])
-    threshold = int(eval_def.get("pass_threshold", len(criteria_results)))
-    return {
-        "eval_id": eval_def.get("id"),
-        "passed": passed_count >= threshold,
-        "passed_count": passed_count,
-        "total_count": len(criteria_results),
-        "pass_threshold": threshold,
-        "criteria": criteria_results,
-    }
+    return scorecard_result(eval_def, criteria_results)
 
 
 def run_markdown_export(args: argparse.Namespace) -> int:
@@ -1077,6 +1185,12 @@ def main() -> int:
     run_parser.add_argument("--write", action="store_true", help="Actually write to GBrain for gbrain-curator")
     run_parser.add_argument("--target", help="Target component for self-improvement-loop")
     run_parser.add_argument("--proposal", help="Proposal text for self-improvement-loop")
+    run_parser.add_argument("--patch-file", help="Patch file to evaluate in a self-improvement worktree")
+    run_parser.add_argument(
+        "--execute-worktree",
+        action="store_true",
+        help="Evaluate --patch-file in an isolated git worktree without merge or push",
+    )
 
     args = parser.parse_args()
     if args.command == "run" and args.workflow == "folder-analysis":

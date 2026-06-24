@@ -9,6 +9,8 @@ ModernClaw remains the beginner-facing app. This stack is for Sam/Hermes: local 
 - `advanced-stack/` - runner, permissions, evals, docs, tests, and runtime folders.
 - `skills/sam-sovereign-agent-stack/` - Hermes profile skills for the stack.
 
+The full design is documented in `advanced-stack/docs/FOUR_LAYER_STACK.md`.
+
 Hermes uses symlinks from:
 
 - `~/.hermes/profiles/sam/advanced-stack`
@@ -38,6 +40,18 @@ sam-runner run self-improvement-loop \
   --target runner \
   --proposal "Improve markdown export error handling"
 ```
+
+To evaluate a specific patch in an isolated worktree:
+
+```bash
+sam-runner run self-improvement-loop \
+  --target runner \
+  --proposal "Evaluate a bounded runner patch" \
+  --execute-worktree \
+  --patch-file /path/to/change.patch
+```
+
+This records baseline and candidate results, but it does not merge or push.
 
 ## Regression Tests
 

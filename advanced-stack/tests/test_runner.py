@@ -4,11 +4,13 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 
 STACK_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = STACK_ROOT.parent
 RUNNER = STACK_ROOT / "bin" / "sam-runner"
 RUNS_DIR = STACK_ROOT / "runs"
 
@@ -61,6 +63,9 @@ class SamRunnerRegressionTests(unittest.TestCase):
         policy = result.read_json("policy-decision.json")
         self.assertTrue(eval_result["passed"])
         self.assertEqual(eval_result["passed_count"], eval_result["total_count"])
+        self.assertEqual(eval_result["score"], eval_result["max_score"])
+        self.assertEqual(eval_result["score_percent"], 1)
+        self.assertTrue(all("weight" in item and "score" in item for item in eval_result["criteria"]))
         self.assertTrue(policy["allowed"])
         self.assertTrue((result.run_dir / "artifacts.md").is_file())
         self.assertTrue((result.run_dir / "analysis.json").is_file())
@@ -205,6 +210,71 @@ class SamRunnerRegressionTests(unittest.TestCase):
         self.assertTrue(artifacts["human_approval_required"])
         self.assertTrue(proposal_path.is_file())
         self.assertIn("Human approval is required", proposal_path.read_text(encoding="utf-8"))
+
+    @unittest.skipIf(
+        os.environ.get("SAM_RUNNER_SKIP_SELF_IMPROVEMENT_TEST") == "1",
+        "skip recursive self-improvement baseline",
+    )
+    def test_self_improvement_loop_evaluates_patch_in_worktree(self) -> None:
+        patch_text = """diff --git a/advanced-stack/docs/CANDIDATE_WORKTREE_TEST.md b/advanced-stack/docs/CANDIDATE_WORKTREE_TEST.md
+new file mode 100644
+--- /dev/null
++++ b/advanced-stack/docs/CANDIDATE_WORKTREE_TEST.md
+@@ -0,0 +1,3 @@
++# Candidate Worktree Test
++
++This file is created only inside candidate worktrees.
+"""
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            patch_path = Path(temp_dir) / "candidate.patch"
+            patch_path.write_text(patch_text, encoding="utf-8")
+            result = self.run_runner(
+                "run",
+                "self-improvement-loop",
+                "--target",
+                "runner",
+                "--proposal",
+                "Evaluate a harmless documentation patch in an isolated worktree",
+                "--eval",
+                "self-improvement",
+                "--execute-worktree",
+                "--patch-file",
+                str(patch_path),
+            )
+
+        eval_result = result.read_json("eval-result.json")
+        artifacts = result.read_json("artifacts.json")
+        worktree = artifacts["worktree"]
+        worktree_path = Path(worktree["worktree_path"])
+
+        try:
+            self.assertTrue(eval_result["passed"])
+            self.assertEqual(artifacts["mode"], "worktree-evaluation")
+            self.assertFalse(artifacts["main_worktree_mutated"])
+            self.assertFalse(artifacts["merged"])
+            self.assertFalse(artifacts["pushed"])
+            self.assertTrue(worktree["worktree_created"])
+            self.assertTrue(worktree["patch_applied"])
+            self.assertTrue(worktree["candidate_tests_completed"])
+            self.assertTrue(worktree["candidate_tests_passed"])
+            self.assertTrue((worktree_path / "advanced-stack" / "docs" / "CANDIDATE_WORKTREE_TEST.md").is_file())
+        finally:
+            if worktree_path.exists():
+                subprocess.run(
+                    ["git", "-C", str(REPO_ROOT), "worktree", "remove", "--force", str(worktree_path)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+            branch = worktree.get("branch")
+            if branch:
+                subprocess.run(
+                    ["git", "-C", str(REPO_ROOT), "branch", "-D", branch],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
 
 
 def is_relative_to(path: Path, root: Path) -> bool:

@@ -8,9 +8,11 @@ ModernClaw remains the beginner local AI app.
 
 Sam/Hermes is the advanced sovereign agent lab for local automation, durable memory, reusable procedures, evals, and self-improvement experiments.
 
-## Layers
+## Four-Layer Stack
 
-### 1. Memory Layer
+The current design is documented in more detail in `FOUR_LAYER_STACK.md`.
+
+### 1. Memory Layer: GBrain
 
 GBrain stores durable reusable knowledge:
 
@@ -23,7 +25,7 @@ GBrain stores durable reusable knowledge:
 
 Sam should query GBrain before recreating prior research or writing overlapping notes.
 
-### 2. Execution Layer
+### 2. Execution Layer: Hermes Skills
 
 Hermes skills define reusable procedures. The first Sam-specific category is:
 
@@ -40,34 +42,7 @@ Initial skills:
 - `evaluation-harness`
 - `self-improvement-loop`
 
-### 3. Permission Layer
-
-The permission policy starts as a profile-owned JSON file:
-
-```text
-~/.hermes/profiles/sam/advanced-stack/permissions/policy.json
-```
-
-The policy is intentionally conservative. It defines allowed roots, write targets, disallowed path patterns, and high-risk actions requiring approval.
-
-### 4. Logging Layer
-
-Every important run should create a folder under:
-
-```text
-~/.hermes/profiles/sam/advanced-stack/runs/<run-id>/
-```
-
-Recommended files:
-
-- `request.md`
-- `plan.md`
-- `actions.jsonl`
-- `artifacts.md`
-- `eval-result.json`
-- `summary.md`
-
-### 5. Evaluation Layer
+### 3. Validation Layer: Eureka-Inspired Scorecards
 
 Eval definitions live under:
 
@@ -84,7 +59,9 @@ Evals score concrete outcomes:
 - commands succeeded
 - logs were written
 
-### 6. Optimization Layer
+The implementation now reports scorecard fields in `eval-result.json`: score, max score, score percent, pass threshold, per-criterion evidence, and per-criterion weight.
+
+### 4. Optimization Layer: Karpathy-Style Worktree Loop
 
 The self-improvement loop is last and gated.
 
@@ -97,9 +74,38 @@ It may only run when:
 - safety checks pass
 - Shawn approves merge/release decisions
 
+## Supporting Guardrails
+
+### Permission Policy
+
+The permission policy starts as a profile-owned JSON file:
+
+```text
+~/.hermes/profiles/sam/advanced-stack/permissions/policy.json
+```
+
+The policy is intentionally conservative. It defines allowed roots, write targets, disallowed path patterns, and high-risk actions requiring approval.
+
+### Run Logging
+
+Every important run should create a folder under:
+
+```text
+~/.hermes/profiles/sam/advanced-stack/runs/<run-id>/
+```
+
+Recommended files:
+
+- `request.md`
+- `plan.md`
+- `actions.jsonl`
+- `artifacts.md`
+- `eval-result.json`
+- `summary.md`
+
 ## Near-Term Implementation
 
-The current scaffold includes working runner slices for `folder-analysis`, `markdown-pdf-export`, and `gbrain-curator`.
+The current scaffold includes working runner slices for `folder-analysis`, `markdown-pdf-export`, `gbrain-curator`, and `self-improvement-loop`.
 
 Use:
 
@@ -120,7 +126,23 @@ Use:
   --tags sam,hermes,gbrain \
   --content "# Sam Runner GBrain Note" \
   --eval gbrain-curation
+
+~/.hermes/profiles/sam/advanced-stack/bin/sam-runner run self-improvement-loop \
+  --target runner \
+  --proposal "Improve markdown export error handling"
 ```
+
+To evaluate a bounded patch in an isolated candidate worktree:
+
+```bash
+~/.hermes/profiles/sam/advanced-stack/bin/sam-runner run self-improvement-loop \
+  --target runner \
+  --proposal "Evaluate a bounded runner patch" \
+  --execute-worktree \
+  --patch-file /path/to/change.patch
+```
+
+The worktree mode records baseline and candidate test results, but it does not merge, push, deploy, delete, or mutate the main worktree.
 
 The runner loads the policy, creates a run directory, executes the workflow, writes logs and artifacts, and emits an eval result.
 
@@ -135,6 +157,6 @@ Regression tests:
 
 `test-runner` is the full user-facing suite. `test-runner-baseline` is the non-recursive baseline suite used inside self-improvement proposal runs; it skips the self-improvement test so a proposal cannot call itself indefinitely.
 
-The regression coverage includes allowed and denied folder analysis, Markdown export, denied sensitive source reads, GBrain dry-run, sensitive GBrain write blocking, and proposal-only self-improvement behavior.
+The regression coverage includes allowed and denied folder analysis, Markdown export, denied sensitive source reads, GBrain dry-run, sensitive GBrain write blocking, proposal-only self-improvement behavior, scorecard fields, and guarded worktree patch evaluation.
 
-Next build target: add opt-in GBrain write tests or expand the gated self-improvement design beyond proposal-only mode.
+Next build target: add opt-in GBrain write tests or improve dynamic scorecard proposals.

@@ -13,7 +13,7 @@ Use this skill before any self-improvement loop and for important automation run
 2. Run the task in a bounded workspace.
 3. Capture artifacts and logs.
 4. Score concrete outcomes, not vibes.
-5. Report pass/fail and the specific failed criteria.
+5. Report score, max score, score percent, pass threshold, and specific failed criteria.
 
 ## Eval Criteria Types
 
@@ -32,7 +32,6 @@ Use this skill before any self-improvement loop and for important automation run
 ## Verification
 
 - The eval definition was named.
-- The result includes pass/fail criteria.
+- The result includes pass/fail criteria with score, max score, weight, and evidence.
 - Failed criteria include enough evidence to debug.
 - No workflow is marked improved without a baseline comparison.
-
