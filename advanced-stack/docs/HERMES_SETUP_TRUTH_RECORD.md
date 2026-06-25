@@ -82,6 +82,7 @@ sam-hermes-stack/
       FOUR_LAYER_STACK.md
       ROADMAP.md
       HERMES_SETUP_TRUTH_RECORD.md
+      SHAWN_TRAINING_PLAN.md
     evals/
       folder-analysis.json
       gbrain-curation.json
@@ -297,6 +298,7 @@ Supported maintenance commands:
 
 - `sam-runner cleanup-runs`
 - `sam-runner check-policy`
+- `sam-runner doctor`
 
 ## Workflow Details
 
@@ -549,6 +551,15 @@ Synthesis includes:
 - claims/evidence table
 - evidence gaps
 
+Packet export includes:
+
+- human review checklist
+- compact print-friendly source highlights
+- citation context
+- source table
+- evidence map
+- brief
+
 Durable GBrain write rule:
 
 - `--write` alone does not write to GBrain.
@@ -653,6 +664,27 @@ Behavior:
 - Deletes only when `--delete` is supplied.
 - Supports `--older-than-days`.
 
+### Doctor
+
+Purpose: Check whether the Sam/Hermes stack is wired correctly before deeper work.
+
+Command:
+
+```bash
+sam-runner doctor
+```
+
+Checks:
+
+- permission policy file
+- run-folder write access
+- required eval definitions
+- required skill files
+- PDF exporter availability
+- GBrain CLI and repo availability
+- run-folder count
+- git status
+
 ## Testing And Verification
 
 Full hermetic suite:
@@ -742,10 +774,6 @@ c429a88 Add run cleanup maintenance command
 
 ## What Is Still Left To Build
 
-High-priority remaining work:
-
-- Improve long research-packet PDF layout.
-
 Operational adoption work:
 
 - Use `gbrain-curator` consistently for durable notes.
@@ -756,10 +784,9 @@ Operational adoption work:
 
 Useful future polish:
 
-- Add `sam-runner status` or `sam-runner doctor`.
 - Add easier visibility into recent runs and cleanup needs.
 - Add retry/backoff behavior to normal live scholarly workflow runs.
-- Add a short user-facing playbook for how Shawn uses Sam/Hermes day to day.
+- Walk Shawn through `SHAWN_TRAINING_PLAN.md` and capture follow-up questions.
 
 ## Rebuild Checklist
 
@@ -849,6 +876,7 @@ Hermes should:
 - use runner workflows for repeatable tasks
 - write artifacts and eval results for important work
 - dry-run before durable writes
+- use `sam-runner doctor` before major build sessions
 - require explicit approval before risky actions
 - keep ModernClaw beginner-focused and keep advanced automation in Sam/Hermes
 

@@ -11,6 +11,8 @@ ModernClaw remains the beginner-facing app. This stack is for Sam/Hermes: local 
 
 The full design is documented in `advanced-stack/docs/FOUR_LAYER_STACK.md`.
 
+Shawn's learning path is documented in `advanced-stack/docs/SHAWN_TRAINING_PLAN.md`.
+
 Hermes uses symlinks from:
 
 - `~/.hermes/profiles/sam/advanced-stack`
@@ -62,6 +64,8 @@ sam-runner run literature-scan \
   --limit 8 \
   --enrich-crossref \
   --eval literature-scan
+
+sam-runner doctor
 ```
 
 To evaluate a specific patch in an isolated worktree:
@@ -101,6 +105,8 @@ Each family scopes its edits to a single target (function body or doc) so an anc
 
 `literature-scan` is the first source-discovery workflow. It uses OpenAlex or a local fixture to create `source-table.md`, `papers.json`, `search-strategy.md`, `evidence-map.md`, and `excluded-sources.md`. With `--enrich-crossref`, DOI-bearing sources also get Crossref metadata in `crossref-enrichment.json`.
 
+`research-packet` creates a scan-backed brief, synthesis, review checklist, compact print-friendly source highlights, Markdown export, optional PDF, and optional GBrain write gate.
+
 ## Policy Enforcement
 
 `permissions/policy.json` is enforced by the runner, not just documented:
@@ -124,6 +130,12 @@ Check a path or command against the policy without running a workflow:
 sam-runner check-policy --command "git push origin main"   # exit 2: requires approval
 sam-runner check-policy --write-path ~/Desktop/projects/out # exit 0: allowed write root
 sam-runner check-policy --read-path ~/.ssh/id_rsa           # exit 2: disallowed pattern
+```
+
+Check stack health:
+
+```bash
+sam-runner doctor
 ```
 
 ## Regression Tests

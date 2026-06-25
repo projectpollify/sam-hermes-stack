@@ -36,6 +36,7 @@ Last updated: 2026-06-24
 - [x] Add `patch-proposal` workflow support.
 - [x] Add guarded self-improvement worktree evaluation.
 - [x] Add dry-run-first run folder cleanup.
+- [x] Add `doctor` stack health checks.
 - [x] Add a reusable test suite for runner behavior.
 - [x] Enforce `permissions/policy.json` write roots, disallowed patterns, and human-approval commands at runtime.
 - [x] Add `check-policy` subcommand to test paths and commands against the policy.
@@ -85,7 +86,13 @@ Last updated: 2026-06-24
 - [x] Add richer source-quality scoring.
 - [x] Add stronger research packet synthesis.
 - [x] Add explicit human review before durable research-packet GBrain writes.
-- [ ] Add deeper PDF layout polish for long research packet exports.
+- [x] Add deeper PDF layout polish for long research packet exports.
+
+## Phase 7: Shawn Training
+
+- [x] Create a hands-on training plan for Shawn.
+- [ ] Walk through the training plan with real runs.
+- [ ] Capture Shawn's questions as future docs improvements.
 
 ## Decisions
 

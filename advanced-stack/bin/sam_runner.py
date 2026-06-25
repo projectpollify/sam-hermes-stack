@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import urllib.parse
 import urllib.request
+import uuid
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -79,6 +80,31 @@ IMPORTANT_NAMES = {
 
 IMPORTANT_EXTENSIONS = {".md", ".json", ".toml", ".yaml", ".yml"}
 
+REQUIRED_EVAL_IDS = [
+    "folder-analysis",
+    "gbrain-curation",
+    "literature-scan",
+    "markdown-export",
+    "permission-denial",
+    "release-approval",
+    "research-brief",
+    "research-packet",
+    "self-improvement",
+]
+
+REQUIRED_SKILL_IDS = [
+    "document-review",
+    "evaluation-harness",
+    "folder-analysis",
+    "gbrain-curator",
+    "literature-scan",
+    "markdown-pdf-export",
+    "release-approval",
+    "research-brief",
+    "research-packet",
+    "self-improvement-loop",
+]
+
 
 @dataclass
 class PolicyDecision:
@@ -97,7 +123,7 @@ def write_json(path: Path, data: dict[str, Any]) -> None:
 
 
 def now_id() -> str:
-    return datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    return f"{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}-{uuid.uuid4().hex[:8]}"
 
 
 def expand_path(value: str) -> Path:
@@ -261,6 +287,105 @@ def run_cleanup_runs(args: argparse.Namespace) -> int:
         "deleted": deleted,
         "errors": errors,
         "candidates": candidates,
+    }
+    print(json.dumps(payload, indent=2))
+    return 0 if not errors else 2
+
+
+def run_doctor(args: argparse.Namespace) -> int:
+    policy = load_json(POLICY_PATH) if POLICY_PATH.is_file() else {}
+    runs = collect_run_dirs(RUNS_DIR)
+    checks: list[dict[str, Any]] = []
+
+    def add_check(check_id: str, ok: bool, detail: str, severity: str = "error") -> None:
+        checks.append({"id": check_id, "ok": ok, "severity": severity, "detail": detail})
+
+    add_check(
+        "policy-file",
+        POLICY_PATH.is_file(),
+        f"policy path: {POLICY_PATH}",
+    )
+    add_check(
+        "runs-write-root",
+        check_write_path(RUNS_DIR, policy).allowed if policy else False,
+        f"runs directory: {RUNS_DIR}",
+    )
+
+    missing_evals = [eval_id for eval_id in REQUIRED_EVAL_IDS if not (EVALS_DIR / f"{eval_id}.json").is_file()]
+    add_check(
+        "evals-present",
+        not missing_evals,
+        "missing evals: " + (", ".join(missing_evals) if missing_evals else "none"),
+    )
+
+    skills_root = REPO_ROOT / "skills" / "sam-sovereign-agent-stack"
+    missing_skills = [
+        skill_id
+        for skill_id in REQUIRED_SKILL_IDS
+        if not (skills_root / skill_id / "SKILL.md").is_file()
+    ]
+    add_check(
+        "skills-present",
+        not missing_skills,
+        "missing skills: " + (", ".join(missing_skills) if missing_skills else "none"),
+    )
+
+    add_check(
+        "pdf-exporter",
+        PDF_EXPORT_SCRIPT.is_file(),
+        f"PDF exporter: {PDF_EXPORT_SCRIPT}",
+        severity="warning",
+    )
+
+    gbrain_bin = gbrain_binary()
+    add_check(
+        "gbrain-cli",
+        bool(gbrain_bin),
+        f"gbrain binary: {gbrain_bin or 'not found'}",
+        severity="warning",
+    )
+    add_check(
+        "gbrain-repo",
+        GBRAIN_REPO.is_dir(),
+        f"gbrain repo: {GBRAIN_REPO}",
+        severity="warning",
+    )
+
+    run_count = len(runs)
+    run_size = sum(folder_size_bytes(path) for path in runs)
+    add_check(
+        "run-retention",
+        run_count <= args.max_runs,
+        f"{run_count} run folder(s), {run_size} byte(s); threshold {args.max_runs}",
+        severity="warning",
+    )
+
+    git_result = subprocess.run(
+        ["git", "status", "--short"],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    dirty_lines = [line for line in git_result.stdout.splitlines() if line.strip()]
+    add_check(
+        "git-status",
+        git_result.returncode == 0 and not dirty_lines,
+        "clean" if not dirty_lines else f"{len(dirty_lines)} changed file(s)",
+        severity="warning",
+    )
+
+    errors = [check for check in checks if not check["ok"] and check["severity"] == "error"]
+    warnings = [check for check in checks if not check["ok"] and check["severity"] == "warning"]
+    payload = {
+        "profile": policy.get("profile"),
+        "ok": not errors,
+        "errors": len(errors),
+        "warnings": len(warnings),
+        "runs_dir": str(RUNS_DIR),
+        "run_count": run_count,
+        "run_size_bytes": run_size,
+        "checks": checks,
     }
     print(json.dumps(payload, indent=2))
     return 0 if not errors else 2
@@ -2438,6 +2563,26 @@ def read_if_exists(path: Path) -> str:
     return path.read_text(encoding="utf-8") if path.is_file() else ""
 
 
+def compact_text(value: Any, max_chars: int = 120) -> str:
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    if len(text) <= max_chars:
+        return text
+    return text[: max_chars - 3].rstrip() + "..."
+
+
+def run_label(run_path: str | None) -> str:
+    if not run_path:
+        return "not available"
+    return Path(run_path).name
+
+
+def strip_top_heading(markdown: str) -> str:
+    lines = markdown.strip().splitlines()
+    if lines and lines[0].startswith("# "):
+        return "\n".join(lines[1:]).strip()
+    return markdown.strip()
+
+
 def packet_source_sort_key(source: dict[str, Any]) -> int:
     return int((source.get("quality") or {}).get("score", 0))
 
@@ -2553,6 +2698,70 @@ def write_packet_synthesis(run_dir: Path, synthesis: dict[str, Any]) -> str:
     return str(path)
 
 
+def packet_source_highlights(sources: list[dict[str, Any]], limit: int = 8) -> str:
+    if not sources:
+        return "No source highlights available."
+    lines = [
+        "| # | Source | Tier | Score | Why read it first |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for index, source in enumerate(sorted(sources, key=packet_source_sort_key, reverse=True)[:limit], start=1):
+        quality = source.get("quality") or {}
+        title = compact_text(source.get("title", "Untitled"), 90).replace("|", "/")
+        tier = compact_text(source.get("evidence_tier") or "unclassified", 28).replace("|", "/")
+        score = packet_source_sort_key(source)
+        reasons = "; ".join(quality.get("reasons", [])[:2])
+        why = compact_text(reasons or source.get("abstract") or "Review source details.", 110).replace("|", "/")
+        lines.append(f"| {index} | {title} | {tier} | {score} | {why} |")
+    return "\n".join(lines)
+
+
+def packet_citation_context(sources: list[dict[str, Any]], limit: int = 5) -> str:
+    rows = []
+    for source in sorted(sources, key=packet_source_sort_key, reverse=True):
+        semantic = source.get("semantic_scholar") or {}
+        if not semantic:
+            continue
+        title = compact_text(source.get("title", "Untitled"), 88).replace("|", "/")
+        citations = semantic.get("citation_count")
+        influential = semantic.get("influential_citation_count")
+        rows.append(f"| {title} | {citations if citations is not None else 'n/a'} | {influential if influential is not None else 'n/a'} |")
+        if len(rows) >= limit:
+            break
+    if not rows:
+        return "- Citation context was not available for this packet."
+    return "\n".join(
+        [
+            "| Source | Citations | Influential citations |",
+            "| --- | --- | --- |",
+            *rows,
+        ]
+    )
+
+
+def source_identifier(source: dict[str, Any]) -> str:
+    for key in ("doi", "pmid", "arxiv_id", "url"):
+        value = source.get(key)
+        if value:
+            return compact_text(value, 46).replace("|", "/")
+    return "n/a"
+
+
+def packet_compact_source_table(sources: list[dict[str, Any]], limit: int = 10) -> str:
+    if not sources:
+        return "Source table unavailable."
+    lines = [
+        "| Score | Tier | Year | Source | Identifier |",
+        "| ---: | --- | ---: | --- | --- |",
+    ]
+    for source in sorted(sources, key=packet_source_sort_key, reverse=True)[:limit]:
+        title = compact_text(source.get("title", "Untitled"), 80).replace("|", "/")
+        tier = compact_text(source.get("evidence_tier") or "unclassified", 24).replace("|", "/")
+        year = source.get("year") or ""
+        lines.append(f"| {packet_source_sort_key(source)} | {tier} | {year} | {title} | {source_identifier(source)} |")
+    return "\n".join(lines)
+
+
 def write_research_packet_export(
     run_dir: Path,
     topic: str,
@@ -2560,12 +2769,12 @@ def write_research_packet_export(
     scan_run: str | None,
     brief_run: str | None,
     gbrain_run: str | None,
+    sources: list[dict[str, Any]],
 ) -> str:
     export_path = run_dir / "packet-export.md"
     scan_path = Path(scan_run) if scan_run else None
     brief_path = Path(brief_run) if brief_run else None
     synthesis = read_if_exists(run_dir / "packet-synthesis.md")
-    source_table = read_if_exists(scan_path / "source-table.md") if scan_path else ""
     evidence_map = read_if_exists(scan_path / "evidence-map.md") if scan_path else ""
     brief = read_if_exists(brief_path / "brief.md") if brief_path else ""
     export_path.write_text(
@@ -2574,25 +2783,50 @@ def write_research_packet_export(
                 f"# Research Packet: {topic}",
                 "",
                 f"- Domain: {domain}",
-                f"- Literature scan: `{scan_run}`",
-                f"- Research brief: `{brief_run}`",
-                f"- GBrain curator: `{gbrain_run}`" if gbrain_run else "- GBrain curator: not requested",
+                f"- Literature scan: `{run_label(scan_run)}`",
+                f"- Research brief: `{run_label(brief_run)}`",
+                f"- GBrain curator: `{run_label(gbrain_run)}`" if gbrain_run else "- GBrain curator: not requested",
+                f"- Source count: {len(sources)}",
                 "",
                 "## Synthesis",
                 "",
-                synthesis.strip() or "Packet synthesis unavailable.",
+                strip_top_heading(synthesis) or "Packet synthesis unavailable.",
+                "",
+                "## Human Review Checklist",
+                "",
+                "- Confirm the question, domain, and search database match the actual research need.",
+                "- Read the top source abstracts or full texts before treating any claim as reliable.",
+                "- Check whether preprints or low-score sources are being over-weighted.",
+                "- Confirm citation context is present when citation strength matters.",
+                "- Approve durable GBrain storage separately with `--write --approve-gbrain-write`.",
+                "",
+                "## Print-Friendly Source Highlights",
+                "",
+                packet_source_highlights(sources),
+                "",
+                "## Citation Context",
+                "",
+                packet_citation_context(sources),
                 "",
                 "## Source Table",
                 "",
-                source_table.strip() or "Source table unavailable.",
+                packet_compact_source_table(sources),
+                "",
+                f"Full source table: `{run_label(scan_run)}/source-table.md`" if scan_path else "Full source table unavailable.",
                 "",
                 "## Evidence Map",
                 "",
-                evidence_map.strip() or "Evidence map unavailable.",
+                strip_top_heading(evidence_map) or "Evidence map unavailable.",
                 "",
                 "## Brief",
                 "",
-                brief.strip() or "Brief unavailable.",
+                strip_top_heading(brief) or "Brief unavailable.",
+                "",
+                "## Artifact Links",
+                "",
+                f"- Literature scan: `{scan_run}`",
+                f"- Research brief: `{brief_run}`",
+                f"- GBrain curator: `{gbrain_run}`" if gbrain_run else "- GBrain curator: not requested",
             ]
         )
         + "\n",
@@ -2720,6 +2954,12 @@ def evaluate_research_packet(eval_def: dict[str, Any], artifact: dict[str, Any])
             export_path = Path(artifact.get("packet_export_path") or "")
             export_text = export_path.read_text(encoding="utf-8") if export_path.is_file() else ""
             passed = export_path.is_file() and "## Source Table" in export_text and "## Brief" in export_text
+            evidence = f"packet_export_path={export_path}"
+        elif criterion_id == "print-friendly-export":
+            export_path = Path(artifact.get("packet_export_path") or "")
+            export_text = export_path.read_text(encoding="utf-8") if export_path.is_file() else ""
+            required = ["## Human Review Checklist", "## Print-Friendly Source Highlights", "## Citation Context"]
+            passed = export_path.is_file() and all(section in export_text for section in required)
             evidence = f"packet_export_path={export_path}"
         elif criterion_id == "packet-synthesis":
             synthesis_path = Path(artifact.get("packet_synthesis_path") or "")
@@ -2864,7 +3104,15 @@ def run_research_packet(args: argparse.Namespace) -> int:
     packet_sources = load_packet_sources(scan_run)
     packet_synthesis = synthesize_research_packet(args.topic, args.domain, packet_sources)
     packet_synthesis_path = write_packet_synthesis(run_dir, packet_synthesis)
-    packet_export_path = write_research_packet_export(run_dir, args.topic, args.domain, scan_run, brief_run, gbrain_run)
+    packet_export_path = write_research_packet_export(
+        run_dir,
+        args.topic,
+        args.domain,
+        scan_run,
+        brief_run,
+        gbrain_run,
+        packet_sources,
+    )
     gbrain_review_path = write_gbrain_review(run_dir, args.topic, slug, tags, scan_run, brief_run, packet_export_path)
     append_action(run_dir, {"event": "gbrain-review-written", "path": gbrain_review_path})
 
@@ -2897,7 +3145,15 @@ def run_research_packet(args: argparse.Namespace) -> int:
         (run_dir / "gbrain-stderr.txt").write_text(gbrain_stderr, encoding="utf-8")
         gbrain_run = gbrain_payload.get("run_dir") if gbrain_payload else None
         append_action(run_dir, {"event": "packet-gbrain-complete", "returncode": gbrain_code, "run_dir": gbrain_run})
-        packet_export_path = write_research_packet_export(run_dir, args.topic, args.domain, scan_run, brief_run, gbrain_run)
+        packet_export_path = write_research_packet_export(
+            run_dir,
+            args.topic,
+            args.domain,
+            scan_run,
+            brief_run,
+            gbrain_run,
+            packet_sources,
+        )
     pdf_path = None
     pdf_status = None
     if args.pdf:
@@ -3938,6 +4194,9 @@ def main() -> int:
     cleanup_parser.add_argument("--delete", action="store_true", help="Delete selected run folders; omitted means dry-run")
     cleanup_parser.add_argument("--runs-dir", help=argparse.SUPPRESS)
 
+    doctor_parser = subparsers.add_parser("doctor", help="Check Sam advanced-stack setup health")
+    doctor_parser.add_argument("--max-runs", type=int, default=100, help="Warn when run folders exceed this count")
+
     policy_parser = subparsers.add_parser(
         "check-policy", help="Check a path or command against permissions/policy.json"
     )
@@ -3948,6 +4207,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.command == "cleanup-runs":
         return run_cleanup_runs(args)
+    if args.command == "doctor":
+        return run_doctor(args)
     if args.command == "check-policy":
         return run_check_policy(args)
     if args.command == "run" and args.workflow == "folder-analysis":

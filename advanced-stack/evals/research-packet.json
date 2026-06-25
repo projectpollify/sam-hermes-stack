@@ -29,6 +29,11 @@
       "description": "The packet writes a consolidated Markdown export with scan and brief content."
     },
     {
+      "id": "print-friendly-export",
+      "type": "artifact",
+      "description": "The packet export includes human review notes, compact source highlights, and citation context for cleaner PDF output."
+    },
+    {
       "id": "packet-synthesis",
       "type": "artifact",
       "description": "The packet writes a synthesis with executive summary, read-first recommendations, claims, and evidence gaps."
@@ -59,5 +64,5 @@
       "description": "GBrain writes happen only when explicitly requested."
     }
   ],
-  "pass_threshold": 11
+  "pass_threshold": 12
 }

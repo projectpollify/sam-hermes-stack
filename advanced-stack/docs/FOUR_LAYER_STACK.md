@@ -32,7 +32,7 @@ Current implementation:
 
 - Skills live at `skills/sam-sovereign-agent-stack/`.
 - Hermes points to those skills through `~/.hermes/profiles/sam/skills/sam-sovereign-agent-stack`.
-- Current skills cover folder analysis, Markdown/PDF export, GBrain curation, document review, evaluation harness behavior, and self-improvement proposals.
+- Current skills cover folder analysis, Markdown/PDF export, GBrain curation, document review, evaluation harness behavior, research packets, release approval, and self-improvement proposals.
 
 ## 3. Validation Layer: Eureka-Inspired Scorecards
 
@@ -101,8 +101,10 @@ It can:
 - create Markdown and PDF files
 - create structured research briefs
 - create tiered scholarly literature scans
+- create research packets with review gates and print-friendly exports
 - curate proposed GBrain notes
 - score outputs against local evals
+- check stack health with `sam-runner doctor`
 - create self-improvement proposals
 - create deterministic patch proposals for supported narrow changes
 - evaluate patch files in an isolated worktree when explicitly requested

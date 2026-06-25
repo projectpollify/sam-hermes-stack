@@ -188,6 +188,8 @@ The runner loads the policy, creates a run directory, executes the workflow, wri
 
 Run retention is handled by `cleanup-runs`. It is dry-run by default, keeps the newest run folders according to `--keep`, and only deletes selected folders when `--delete` is explicitly supplied.
 
+Stack health is checked by `doctor`. It reports policy availability, write-root access, required eval and skill files, PDF exporter availability, GBrain availability, run-folder count, and git status.
+
 Regression tests:
 
 ```bash
@@ -197,6 +199,6 @@ Regression tests:
 
 `test-runner` is the full user-facing suite. `test-runner-baseline` is the non-recursive baseline suite used inside self-improvement proposal runs; it skips the self-improvement test so a proposal cannot call itself indefinitely.
 
-The regression coverage includes allowed and denied folder analysis, Markdown export, denied sensitive source reads, GBrain dry-run, sensitive GBrain write blocking, proposal-only self-improvement behavior, scorecard fields, guarded worktree patch evaluation, generated patch proposal evaluation, explicit release approval gating, research brief generation, scan-backed research briefs, research packets, packet synthesis, research-packet GBrain review gating, fixture-backed literature scanning, source-quality scoring, Crossref enrichment from fixtures, Semantic Scholar enrichment from fixtures, and run-retention cleanup behavior.
+The regression coverage includes allowed and denied folder analysis, Markdown export, denied sensitive source reads, GBrain dry-run, sensitive GBrain write blocking, proposal-only self-improvement behavior, scorecard fields, guarded worktree patch evaluation, generated patch proposal evaluation, explicit release approval gating, research brief generation, scan-backed research briefs, research packets, packet synthesis, print-friendly packet export sections, research-packet GBrain review gating, fixture-backed literature scanning, source-quality scoring, Crossref enrichment from fixtures, Semantic Scholar enrichment from fixtures, run-retention cleanup behavior, and stack health checks.
 
-Next build target: improve PDF layout for long packet exports.
+Shawn's learning path is documented in `SHAWN_TRAINING_PLAN.md`.

@@ -21,6 +21,7 @@ advanced-stack/
   docs/
     ROADMAP.md
     ARCHITECTURE.md
+    SHAWN_TRAINING_PLAN.md
   permissions/
     policy.json
   evals/
@@ -155,9 +156,12 @@ Maintenance commands:
 ```bash
 ~/.hermes/profiles/sam/advanced-stack/bin/sam-runner cleanup-runs --keep 100
 ~/.hermes/profiles/sam/advanced-stack/bin/sam-runner cleanup-runs --keep 100 --delete
+~/.hermes/profiles/sam/advanced-stack/bin/sam-runner doctor
 ```
 
 `cleanup-runs` is dry-run by default. It only deletes old run folders when `--delete` is supplied.
+
+`doctor` checks policy, run-folder write access, required evals, required skills, PDF exporter availability, GBrain availability, run-folder count, and git status.
 
 The runner can:
 
@@ -173,6 +177,7 @@ The runner can:
 - execute the `self-improvement-loop` workflow in proposal-only or isolated worktree-evaluation mode
 - execute the `release-approval` workflow to record explicit Shawn approval before merge, push, deploy, or release
 - list or delete old run folders with `cleanup-runs`
+- check stack health with `doctor`
 - evaluate the result against `evals/folder-analysis.json`
 - evaluate Markdown/PDF artifacts against `evals/markdown-export.json`
 - evaluate GBrain note proposals against `evals/gbrain-curation.json`
@@ -186,7 +191,7 @@ The runner can:
 
 `literature-scan` can run from live OpenAlex, PubMed, or arXiv data, or from local fixtures. It gives each source a transparent quality score with reasons and cautions. With `--enrich-crossref`, DOI-bearing sources are enriched with Crossref metadata while failures are logged without failing the whole scan. With `--enrich-semantic-scholar`, DOI/PMID/URL-backed sources get citation-context metadata when Semantic Scholar is available.
 
-`research-packet` now writes `packet-synthesis.md` with an executive summary, read-first recommendations, claims/evidence table, and evidence gaps. The packet export includes that synthesis before the raw source table and brief.
+`research-packet` now writes `packet-synthesis.md` with an executive summary, read-first recommendations, claims/evidence table, and evidence gaps. The packet export includes that synthesis, a human review checklist, compact print-friendly source highlights, citation context, a compact source table with a link to the full source table, evidence map, and brief.
 
 Durable research-packet writes to GBrain require two explicit choices: `--write` and `--approve-gbrain-write`. Supplying `--write` by itself creates `gbrain-review.md`, records the skipped write, and leaves GBrain unchanged.
 
@@ -195,4 +200,4 @@ Durable research-packet writes to GBrain require two explicit choices: `--write`
 For PubMed/NCBI usage, set `SAM_RUNNER_NCBI_EMAIL` in the shell environment when running frequent scans.
 For frequent Semantic Scholar usage, set `SEMANTIC_SCHOLAR_API_KEY` in the shell environment.
 
-The next implementation step is deeper PDF polish for long packet exports.
+Shawn's hands-on learning path lives in `docs/SHAWN_TRAINING_PLAN.md`.

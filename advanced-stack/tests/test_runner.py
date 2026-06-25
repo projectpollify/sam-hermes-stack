@@ -590,9 +590,16 @@ class SamRunnerRegressionTests(unittest.TestCase):
         self.assertIn("## Claims And Evidence", packet_synthesis)
         self.assertIn("## Evidence Gaps", packet_synthesis)
         self.assertIn("## Synthesis", packet_export)
+        self.assertIn("## Human Review Checklist", packet_export)
+        self.assertIn("## Print-Friendly Source Highlights", packet_export)
+        self.assertIn("## Citation Context", packet_export)
         self.assertIn("## Source Table", packet_export)
         self.assertIn("## Evidence Map", packet_export)
         self.assertIn("## Brief", packet_export)
+        self.assertIn("## Artifact Links", packet_export)
+        self.assertIn("| # | Source | Tier | Score | Why read it first |", packet_export)
+        self.assertIn("| Score | Tier | Year | Source | Identifier |", packet_export)
+        self.assertIn("Full source table:", packet_export)
         self.assertIn("## Review Checklist", gbrain_review)
         self.assertIn("--approve-gbrain-write", gbrain_review)
 
@@ -1063,6 +1070,20 @@ new file mode 100644
             self.assertFalse(oldest.exists())
             self.assertFalse(middle.exists())
             self.assertTrue(newest.exists())
+
+    def test_doctor_reports_stack_health(self) -> None:
+        payload = self.run_cli("doctor", "--max-runs", "100000")
+        checks = {item["id"]: item for item in payload["checks"]}
+
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["errors"], 0)
+        self.assertEqual(checks["policy-file"]["ok"], True)
+        self.assertEqual(checks["runs-write-root"]["ok"], True)
+        self.assertEqual(checks["evals-present"]["ok"], True)
+        self.assertEqual(checks["skills-present"]["ok"], True)
+        self.assertIn("run_count", payload)
+        self.assertIn("pdf-exporter", checks)
+        self.assertIn("gbrain-cli", checks)
 
     def test_check_policy_blocks_approval_command(self) -> None:
         payload = self.run_cli(
