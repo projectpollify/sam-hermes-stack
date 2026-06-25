@@ -86,6 +86,8 @@ The permission policy starts as a profile-owned JSON file:
 
 The policy is intentionally conservative. It defines allowed roots, write targets, disallowed path patterns, and high-risk actions requiring approval.
 
+The runner enforces it at runtime: reads are gated by `allowed_read_roots`, every run folder and durable `--out-dir` export is gated by `allowed_write_roots` plus `disallowed_path_patterns`, and commands matching `requires_human_approval` are blocked during worktree evaluation unless `--approve` is passed. The `check-policy` subcommand evaluates a path or command against the policy without running a workflow.
+
 ### Run Logging
 
 Every important run should create a folder under:

@@ -69,11 +69,42 @@ sam-runner run self-improvement-loop \
 
 This records baseline and candidate results, but it does not merge or push.
 
-`patch-proposal` writes a run folder with `proposal.md`, `risk-review.md`, `recommended-test-command.md`, and `candidate.patch` when the proposal matches a supported deterministic patch generator.
+`patch-proposal` writes a run folder with `proposal.md`, `risk-review.md`, `recommended-test-command.md`, and `candidate.patch` when the proposal matches a supported deterministic patch family. The matched family is recorded as `patch_family` in `artifacts.json`. Current families:
+
+- `markdown-export-error-reporting` — structured error details for `markdown-pdf-export` (keywords: markdown/md/pdf + error).
+- `gbrain-curator-error-reporting` — structured error list for `gbrain-curator` writes (keywords: gbrain/curator + error).
+- `roadmap-progress-note` — appends a maintenance note to `docs/ROADMAP.md` (keywords: roadmap/docs + note/maintenance).
+
+Each family scopes its edits to a single target (function body or doc) so an anchor cannot accidentally match the generator's own templates, and unmatched proposals produce no patch rather than a guessed change.
 
 `research-brief` is the first non-code workflow. It writes `brief.md`, `source-notes.md`, and `open-questions.md`, then scores the brief against `research-brief.json`.
 
 `literature-scan` is the first source-discovery workflow. It uses OpenAlex or a local fixture to create `source-table.md`, `papers.json`, `search-strategy.md`, `evidence-map.md`, and `excluded-sources.md`. With `--enrich-crossref`, DOI-bearing sources also get Crossref metadata in `crossref-enrichment.json`.
+
+## Policy Enforcement
+
+`permissions/policy.json` is enforced by the runner, not just documented:
+
+- `allowed_read_roots` + `disallowed_path_patterns` gate folder-analysis and Markdown source reads.
+- `allowed_write_roots` + `disallowed_path_patterns` gate every run folder and the optional durable export below.
+- `requires_human_approval` blocks any matching command during worktree evaluation unless `--approve` is passed.
+
+Export Markdown/PDF artifacts to a durable location (denied and exit 2 if the destination is outside the allowed write roots):
+
+```bash
+sam-runner run markdown-pdf-export \
+  --title "Shareable Note" \
+  --content "# Shareable Note" \
+  --out-dir ~/.hermes/profiles/sam/notes
+```
+
+Check a path or command against the policy without running a workflow:
+
+```bash
+sam-runner check-policy --command "git push origin main"   # exit 2: requires approval
+sam-runner check-policy --write-path ~/Desktop/projects/out # exit 0: allowed write root
+sam-runner check-policy --read-path ~/.ssh/id_rsa           # exit 2: disallowed pattern
+```
 
 ## Regression Tests
 
@@ -83,3 +114,11 @@ advanced-stack/bin/test-runner-baseline
 ```
 
 `test-runner` is the full suite. `test-runner-baseline` is the non-recursive suite used inside proposal-only self-improvement runs.
+
+The default suite is hermetic. Two tests touch real external tools and stay skipped unless opted in:
+
+```bash
+SAM_RUNNER_RUN_OPTIN_TESTS=1 advanced-stack/bin/test-runner
+```
+
+These exercise the real PDF exporter (when `~/.codex/skills/document-exporter/scripts/md_to_pdf.py` exists) and a real `gbrain put`/`delete` round-trip (when `gbrain` and `~/gbrain` are present). Each skips gracefully if its tool is missing, and the GBrain test writes to a throwaway slug it deletes afterward.

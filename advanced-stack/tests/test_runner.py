@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
+import uuid
 import unittest
 from pathlib import Path
 
@@ -14,6 +16,29 @@ REPO_ROOT = STACK_ROOT.parent
 RUNNER = STACK_ROOT / "bin" / "sam-runner"
 RUNS_DIR = STACK_ROOT / "runs"
 FIXTURES_DIR = STACK_ROOT / "tests" / "fixtures"
+
+# Opt-in tests touch real external tools (PDF exporter, gbrain). They stay out
+# of the default hermetic suite and run only when SAM_RUNNER_RUN_OPTIN_TESTS=1
+# and the underlying tool is actually present.
+RUN_OPTIN_TESTS = os.environ.get("SAM_RUNNER_RUN_OPTIN_TESTS") == "1"
+PDF_EXPORT_SCRIPT = Path.home() / ".codex" / "skills" / "document-exporter" / "scripts" / "md_to_pdf.py"
+GBRAIN_BIN_CANDIDATES = [
+    Path.home() / ".bun" / "bin" / "gbrain",
+    Path("/opt/homebrew/bin/gbrain"),
+    Path("/usr/local/bin/gbrain"),
+]
+GBRAIN_REPO = Path.home() / "gbrain"
+
+
+def gbrain_binary() -> Path | None:
+    for candidate in GBRAIN_BIN_CANDIDATES:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def gbrain_available() -> bool:
+    return gbrain_binary() is not None and GBRAIN_REPO.is_dir()
 
 
 class RunnerResult:
@@ -689,6 +714,7 @@ new file mode 100644
         patch_path = Path(artifacts["candidate_patch_path"])
 
         self.assertTrue(artifacts["patch_generated"])
+        self.assertEqual(artifacts["patch_family"], "markdown-export-error-reporting")
         self.assertTrue(patch_path.is_file())
         self.assertIn('"errors": []', patch_path.read_text(encoding="utf-8"))
 
@@ -732,6 +758,141 @@ new file mode 100644
                     text=True,
                     check=False,
                 )
+
+    def _cleanup_worktree(self, worktree: dict) -> None:
+        worktree_path = Path(worktree["worktree_path"])
+        if worktree_path.exists():
+            subprocess.run(
+                ["git", "-C", str(REPO_ROOT), "worktree", "remove", "--force", str(worktree_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        branch = worktree.get("branch")
+        if branch:
+            subprocess.run(
+                ["git", "-C", str(REPO_ROOT), "branch", "-D", branch],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+    def test_patch_proposal_matches_gbrain_error_family(self) -> None:
+        proposal = self.run_runner(
+            "run",
+            "patch-proposal",
+            "--target",
+            "gbrain-curator",
+            "--proposal",
+            "Improve gbrain curator error handling",
+        )
+        artifacts = proposal.read_json("artifacts.json")
+        patch = Path(artifacts["candidate_patch_path"]).read_text(encoding="utf-8")
+
+        self.assertTrue(artifacts["patch_generated"])
+        self.assertEqual(artifacts["patch_family"], "gbrain-curator-error-reporting")
+        self.assertIn("advanced-stack/bin/sam_runner.py", patch)
+        self.assertIn("sensitive-block", patch)
+        self.assertIn('"errors": []', patch)
+
+    def test_patch_proposal_matches_roadmap_note_family(self) -> None:
+        proposal = self.run_runner(
+            "run",
+            "patch-proposal",
+            "--target",
+            "roadmap",
+            "--proposal",
+            "Add a maintenance provenance note",
+        )
+        artifacts = proposal.read_json("artifacts.json")
+        patch = Path(artifacts["candidate_patch_path"]).read_text(encoding="utf-8")
+
+        self.assertTrue(artifacts["patch_generated"])
+        self.assertEqual(artifacts["patch_family"], "roadmap-progress-note")
+        self.assertIn("advanced-stack/docs/ROADMAP.md", patch)
+        self.assertIn("## Maintenance", patch)
+
+    def test_patch_proposal_unmatched_proposal_generates_no_patch(self) -> None:
+        proposal = self.run_runner(
+            "run",
+            "patch-proposal",
+            "--target",
+            "mystery-component",
+            "--proposal",
+            "Do something vague and unsupported",
+            expect_code=2,
+        )
+        artifacts = proposal.read_json("artifacts.json")
+        self.assertFalse(artifacts["patch_generated"])
+        self.assertIsNone(artifacts["patch_family"])
+
+    @unittest.skipIf(
+        os.environ.get("SAM_RUNNER_SKIP_SELF_IMPROVEMENT_TEST") == "1",
+        "skip recursive self-improvement baseline",
+    )
+    def test_gbrain_error_family_passes_in_worktree(self) -> None:
+        proposal = self.run_runner(
+            "run",
+            "patch-proposal",
+            "--target",
+            "gbrain-curator",
+            "--proposal",
+            "Improve gbrain curator error handling",
+        )
+        patch_path = Path(proposal.read_json("artifacts.json")["candidate_patch_path"])
+
+        evaluated = self.run_runner(
+            "run",
+            "self-improvement-loop",
+            "--target",
+            "gbrain-curator",
+            "--proposal",
+            "Evaluate generated gbrain error handling patch",
+            "--eval",
+            "self-improvement",
+            "--execute-worktree",
+            "--patch-file",
+            str(patch_path),
+        )
+        worktree = evaluated.read_json("artifacts.json")["worktree"]
+        self.addCleanup(self._cleanup_worktree, worktree)
+
+        self.assertTrue(worktree["patch_applied"])
+        self.assertTrue(worktree["candidate_tests_passed"])
+
+    @unittest.skipIf(
+        os.environ.get("SAM_RUNNER_SKIP_SELF_IMPROVEMENT_TEST") == "1",
+        "skip recursive self-improvement baseline",
+    )
+    def test_roadmap_note_family_passes_in_worktree(self) -> None:
+        proposal = self.run_runner(
+            "run",
+            "patch-proposal",
+            "--target",
+            "roadmap",
+            "--proposal",
+            "Add a maintenance provenance note",
+        )
+        patch_path = Path(proposal.read_json("artifacts.json")["candidate_patch_path"])
+
+        evaluated = self.run_runner(
+            "run",
+            "self-improvement-loop",
+            "--target",
+            "roadmap",
+            "--proposal",
+            "Evaluate generated roadmap maintenance note patch",
+            "--eval",
+            "self-improvement",
+            "--execute-worktree",
+            "--patch-file",
+            str(patch_path),
+        )
+        worktree = evaluated.read_json("artifacts.json")["worktree"]
+        self.addCleanup(self._cleanup_worktree, worktree)
+
+        self.assertTrue(worktree["patch_applied"])
+        self.assertTrue(worktree["candidate_tests_passed"])
 
     def test_cleanup_runs_dry_run_preserves_candidates(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -787,6 +948,174 @@ new file mode 100644
             self.assertFalse(oldest.exists())
             self.assertFalse(middle.exists())
             self.assertTrue(newest.exists())
+
+    def test_check_policy_blocks_approval_command(self) -> None:
+        payload = self.run_cli(
+            "check-policy", "--command", "git push origin main", expect_code=2
+        )
+        check = payload["checks"][0]
+        self.assertFalse(payload["allowed"])
+        self.assertEqual(check["kind"], "command")
+        self.assertEqual(check["approval_required"], "git push")
+
+    def test_check_policy_allows_safe_command(self) -> None:
+        payload = self.run_cli("check-policy", "--command", "ls -la")
+        check = payload["checks"][0]
+        self.assertTrue(payload["allowed"])
+        self.assertIsNone(check["approval_required"])
+
+    def test_check_policy_denies_write_outside_roots(self) -> None:
+        payload = self.run_cli(
+            "check-policy", "--write-path", "/etc/hermes-not-allowed", expect_code=2
+        )
+        check = payload["checks"][0]
+        self.assertFalse(payload["allowed"])
+        self.assertEqual(check["kind"], "write-path")
+        self.assertIn("outside allowed write roots", check["reason"])
+
+    def test_check_policy_denies_disallowed_write_pattern(self) -> None:
+        payload = self.run_cli(
+            "check-policy",
+            "--write-path",
+            str(REPO_ROOT / "candidate-secret-export"),
+            expect_code=2,
+        )
+        check = payload["checks"][0]
+        self.assertFalse(payload["allowed"])
+        self.assertIn("disallowed pattern", check["reason"])
+
+    def test_markdown_export_copies_to_allowed_out_dir(self) -> None:
+        out_dir = Path(tempfile.mkdtemp(dir=str(REPO_ROOT), prefix="sam-export-test-"))
+        try:
+            result = self.run_runner(
+                "run",
+                "markdown-pdf-export",
+                "--title",
+                "Allowed Export",
+                "--content",
+                "# Allowed Export\n\n- durable export regression test",
+                "--eval",
+                "markdown-export",
+                "--output-name",
+                "allowed-export",
+                "--out-dir",
+                str(out_dir),
+            )
+            artifacts = result.read_json("artifacts.json")
+            self.assertTrue(artifacts["out_dir_allowed"])
+            self.assertTrue(artifacts["exported_paths"])
+            self.assertTrue((out_dir / "allowed-export.md").is_file())
+        finally:
+            shutil.rmtree(out_dir, ignore_errors=True)
+
+    def test_markdown_export_denies_out_dir_outside_roots(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            out_dir = Path(temp_dir) / "denied-export"
+            result = self.run_runner(
+                "run",
+                "markdown-pdf-export",
+                "--title",
+                "Denied Export",
+                "--content",
+                "# Denied Export\n\n- this export target is outside allowed write roots",
+                "--eval",
+                "markdown-export",
+                "--output-name",
+                "denied-export",
+                "--out-dir",
+                str(out_dir),
+                expect_code=2,
+            )
+            artifacts = result.read_json("artifacts.json")
+            decision = result.read_json("export-policy-decision.json")
+            self.assertFalse(artifacts["out_dir_allowed"])
+            self.assertFalse(artifacts["exported_paths"])
+            self.assertFalse(decision["allowed"])
+            self.assertFalse(out_dir.exists())
+
+    @unittest.skipUnless(
+        RUN_OPTIN_TESTS and PDF_EXPORT_SCRIPT.is_file(),
+        "PDF exporter opt-in not enabled (set SAM_RUNNER_RUN_OPTIN_TESTS=1) or script missing",
+    )
+    def test_markdown_export_produces_pdf_when_tool_available(self) -> None:
+        result = self.run_runner(
+            "run",
+            "markdown-pdf-export",
+            "--title",
+            "PDF Regression Export",
+            "--content",
+            "# PDF Regression Export\n\n- verifies the runner produces a nonempty PDF artifact",
+            "--eval",
+            "markdown-export",
+            "--output-name",
+            "pdf-regression-export",
+            "--pdf",
+        )
+
+        eval_result = result.read_json("eval-result.json")
+        artifacts = result.read_json("artifacts.json")
+        pdf_path = Path(artifacts["pdf_path"] or "")
+
+        self.assertTrue(eval_result["passed"])
+        self.assertTrue(artifacts["pdf_requested"])
+        self.assertTrue(artifacts["pdf_status"]["ok"], msg=artifacts["pdf_status"]["detail"])
+        self.assertTrue(pdf_path.is_file())
+        self.assertGreater(pdf_path.stat().st_size, 0)
+
+    @unittest.skipUnless(
+        RUN_OPTIN_TESTS and gbrain_available(),
+        "gbrain write opt-in not enabled (set SAM_RUNNER_RUN_OPTIN_TESTS=1) or gbrain unavailable",
+    )
+    def test_gbrain_curator_writes_durable_note(self) -> None:
+        slug = f"sam-runner-optin-write-test-{uuid.uuid4().hex[:8]}"
+        try:
+            result = self.run_runner(
+                "run",
+                "gbrain-curator",
+                "--title",
+                "Sam Runner Opt-In Write Test",
+                "--slug",
+                slug,
+                "--tags",
+                "sam,regression,opt-in",
+                "--content",
+                (
+                    "# Sam Runner Opt-In Write Test\n\n"
+                    "This durable note is created by the opt-in regression suite to verify the "
+                    "real gbrain write path end to end. It is safe to delete and contains no "
+                    "sensitive material."
+                ),
+                "--eval",
+                "gbrain-curation",
+                "--write",
+            )
+
+            eval_result = result.read_json("eval-result.json")
+            artifacts = result.read_json("artifacts.json")
+
+            self.assertTrue(eval_result["passed"])
+            self.assertTrue(artifacts["write_requested"])
+            self.assertTrue(artifacts["write_attempted"])
+            self.assertTrue(artifacts["write_ok"], msg=(result.run_dir / "gbrain-write.txt").read_text(encoding="utf-8"))
+            self.assertFalse(artifacts["sensitive_matches"])
+
+            read_back = subprocess.run(
+                [str(gbrain_binary()), "get", slug],
+                cwd=str(GBRAIN_REPO),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(read_back.returncode, 0, msg=read_back.stderr)
+            self.assertIn("Sam Runner Opt-In Write Test", read_back.stdout)
+        finally:
+            subprocess.run(
+                [str(gbrain_binary()), "delete", slug],
+                cwd=str(GBRAIN_REPO),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
 
 
 def is_relative_to(path: Path, root: Path) -> bool:

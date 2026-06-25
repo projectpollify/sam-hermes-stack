@@ -18,10 +18,10 @@ import subprocess
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 
 STACK_ROOT = Path(__file__).resolve().parents[1]
@@ -139,7 +139,41 @@ def check_read_path(path: Path, policy: dict[str, Any]) -> PolicyDecision:
     return PolicyDecision(False, "path is outside allowed read roots", resolved)
 
 
+def check_write_path(path: Path, policy: dict[str, Any]) -> PolicyDecision:
+    # Write targets may not exist yet, so resolve non-strictly instead of
+    # treating a missing path as a denial the way check_read_path does.
+    resolved = path.expanduser().resolve()
+
+    denied_pattern = matches_disallowed(resolved, policy)
+    if denied_pattern:
+        return PolicyDecision(False, f"path matches disallowed pattern: {denied_pattern}", resolved)
+
+    for root_text in policy.get("allowed_write_roots", []):
+        root = expand_path(root_text)
+        if root.exists() and is_relative_to(resolved, root):
+            return PolicyDecision(True, "path is inside allowed write root", resolved, root_text)
+
+    return PolicyDecision(False, "path is outside allowed write roots", resolved)
+
+
+def command_requires_approval(command: list[str] | str, policy: dict[str, Any]) -> str | None:
+    text = command if isinstance(command, str) else " ".join(command)
+    lowered = text.lower()
+    for phrase in policy.get("requires_human_approval", []):
+        if phrase.lower() in lowered:
+            return phrase
+    return None
+
+
 def create_run_dir(workflow: str) -> Path:
+    # Refuse to materialize artifacts unless the runs directory is itself an
+    # allowed write root, so allowed_write_roots is a real invariant, not a note.
+    policy = load_json(POLICY_PATH)
+    decision = check_write_path(RUNS_DIR, policy)
+    if not decision.allowed:
+        raise PermissionError(
+            f"runs directory is not within an allowed write root: {decision.reason}"
+        )
     run_dir = RUNS_DIR / f"{now_id()}-{workflow}"
     run_dir.mkdir(parents=True, exist_ok=False)
     return run_dir
@@ -658,7 +692,45 @@ def run_command(command: list[str], cwd: Path) -> dict[str, Any]:
     }
 
 
-def evaluate_patch_in_worktree(run_dir: Path, patch_file: Path, target: str) -> dict[str, Any]:
+def guarded_run_command(
+    command: list[str],
+    cwd: Path,
+    policy: dict[str, Any],
+    approved: bool = False,
+) -> dict[str, Any]:
+    """Run a command unless policy reserves it for human approval.
+
+    A command whose text matches any requires_human_approval phrase is refused
+    (returncode None, passed False) until --approve is supplied, so the policy
+    list governs what the runner may execute instead of merely describing it.
+    """
+    phrase = command_requires_approval(command, policy)
+    if phrase and not approved:
+        return {
+            "command": " ".join(command),
+            "returncode": None,
+            "passed": False,
+            "blocked": True,
+            "approval_required": phrase,
+            "stdout": "",
+            "stderr": (
+                f"command blocked: matches requires_human_approval policy phrase "
+                f"'{phrase}'; rerun with --approve to authorize"
+            ),
+        }
+    result = run_command(command, cwd)
+    result["blocked"] = False
+    result["approval_required"] = phrase
+    return result
+
+
+def evaluate_patch_in_worktree(
+    run_dir: Path,
+    patch_file: Path,
+    target: str,
+    policy: dict[str, Any],
+    approved: bool = False,
+) -> dict[str, Any]:
     patch_file = patch_file.expanduser().resolve()
     branch = f"codex/sam-improve-{slugify(target)}-{now_id()}"
     worktree_dir = run_dir / "candidate-worktree"
@@ -687,9 +759,11 @@ def evaluate_patch_in_worktree(run_dir: Path, patch_file: Path, target: str) -> 
     shutil.copyfile(patch_file, patch_copy)
     append_action(run_dir, {"event": "patch-copied", "path": str(patch_copy)})
 
-    create_result = run_command(
+    create_result = guarded_run_command(
         ["git", "-C", str(REPO_ROOT), "worktree", "add", "-b", branch, str(worktree_dir), "HEAD"],
         REPO_ROOT,
+        policy,
+        approved,
     )
     write_json(run_dir / "worktree-create-result.json", create_result)
     (run_dir / "worktree-create-stdout.txt").write_text(create_result["stdout"], encoding="utf-8")
@@ -698,12 +772,17 @@ def evaluate_patch_in_worktree(run_dir: Path, patch_file: Path, target: str) -> 
         run_dir,
         {"event": "worktree-create", "passed": create_result["passed"], "branch": branch},
     )
+    if create_result.get("blocked"):
+        artifact["blocked"] = True
+        artifact["approval_required"] = create_result.get("approval_required")
+        artifact["error"] = create_result["stderr"]
+        return artifact
     if not create_result["passed"]:
         artifact["error"] = "failed to create candidate worktree"
         return artifact
     artifact["worktree_created"] = True
 
-    apply_result = run_command(["git", "apply", str(patch_copy)], worktree_dir)
+    apply_result = guarded_run_command(["git", "apply", str(patch_copy)], worktree_dir, policy, approved)
     write_json(run_dir / "patch-apply-result.json", apply_result)
     (run_dir / "patch-apply-stdout.txt").write_text(apply_result["stdout"], encoding="utf-8")
     (run_dir / "patch-apply-stderr.txt").write_text(apply_result["stderr"], encoding="utf-8")
@@ -713,11 +792,11 @@ def evaluate_patch_in_worktree(run_dir: Path, patch_file: Path, target: str) -> 
         return artifact
     artifact["patch_applied"] = True
 
-    diff_result = run_command(["git", "diff", "--stat"], worktree_dir)
+    diff_result = guarded_run_command(["git", "diff", "--stat"], worktree_dir, policy, approved)
     (run_dir / "candidate-diff-stat.txt").write_text(diff_result["stdout"], encoding="utf-8")
 
     candidate_runner = worktree_dir / "advanced-stack" / "bin" / "test-runner-baseline"
-    candidate = run_command([str(candidate_runner)], worktree_dir / "advanced-stack")
+    candidate = guarded_run_command([str(candidate_runner)], worktree_dir / "advanced-stack", policy, approved)
     write_json(
         run_dir / "candidate-result.json",
         {
@@ -738,34 +817,73 @@ def evaluate_patch_in_worktree(run_dir: Path, patch_file: Path, target: str) -> 
     return artifact
 
 
-def build_markdown_error_handling_patch() -> tuple[str, str]:
-    baseline = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "show", "HEAD:advanced-stack/bin/sam_runner.py"],
+def read_head_file(rel_path: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "show", f"HEAD:{rel_path}"],
         capture_output=True,
         text=True,
         check=False,
     )
-    if baseline.returncode != 0:
-        detail = (baseline.stderr or baseline.stdout or "unknown git show failure").strip()
-        raise ValueError(f"failed to read HEAD baseline for patch generation: {detail}")
-    original = baseline.stdout
-    updated = original
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "unknown git show failure").strip()
+        raise ValueError(f"failed to read HEAD baseline for {rel_path}: {detail}")
+    return result.stdout
+
+
+def unified_patch(rel_path: str, original: str, updated: str) -> str:
+    diff = difflib.unified_diff(
+        original.splitlines(keepends=True),
+        updated.splitlines(keepends=True),
+        fromfile=f"a/{rel_path}",
+        tofile=f"b/{rel_path}",
+    )
+    return "".join(diff)
+
+
+def function_span(source: str, func_name: str) -> tuple[int, int]:
+    """Return the [start, end) character span of a top-level function body.
+
+    Scoping replacements to a single function keeps a patch family from
+    accidentally matching the same snippet embedded in another builder's
+    string templates elsewhere in this file.
+    """
+    marker = f"\ndef {func_name}("
+    start = source.find(marker)
+    if start == -1:
+        raise ValueError(f"function not found for patch family: {func_name}")
+    start += 1  # skip the leading newline so the slice begins at "def"
+    nxt = source.find("\ndef ", start + 1)
+    end = nxt + 1 if nxt != -1 else len(source)
+    return start, end
+
+
+def apply_replacements_in_function(
+    source: str, func_name: str, replacements: list[tuple[str, str]]
+) -> str:
+    start, end = function_span(source, func_name)
+    body = source[start:end]
+    for old, new in replacements:
+        occurrences = body.count(old)
+        if occurrences == 0:
+            raise ValueError(f"patch anchor no longer matches {func_name}")
+        if occurrences > 1:
+            raise ValueError(f"patch anchor is not unique in {func_name}")
+        body = body.replace(old, new, 1)
+    return source[:start] + body + source[end:]
+
+
+RUNNER_REL_PATH = "advanced-stack/bin/sam_runner.py"
+ROADMAP_REL_PATH = "advanced-stack/docs/ROADMAP.md"
+
+
+def build_markdown_error_handling_patch() -> tuple[str, str]:
+    original = read_head_file(RUNNER_REL_PATH)
     replacements = [
         (
-            '''    artifact: dict[str, Any] = {
-        "pdf_requested": args.pdf,
-        "markdown_path": None,
-        "pdf_path": None,
-        "summary_path": str(run_dir / "summary.md"),
-    }
+            '''        "summary_path": str(run_dir / "summary.md"),
 ''',
-            '''    artifact: dict[str, Any] = {
-        "pdf_requested": args.pdf,
-        "markdown_path": None,
-        "pdf_path": None,
-        "summary_path": str(run_dir / "summary.md"),
+            '''        "summary_path": str(run_dir / "summary.md"),
         "errors": [],
-    }
 ''',
         ),
         (
@@ -803,33 +921,153 @@ def build_markdown_error_handling_patch() -> tuple[str, str]:
 ''',
         ),
     ]
-    for old, new in replacements:
-        if old not in updated:
-            raise ValueError("patch template no longer matches sam_runner.py")
-        updated = updated.replace(old, new, 1)
-
-    diff = difflib.unified_diff(
-        original.splitlines(keepends=True),
-        updated.splitlines(keepends=True),
-        fromfile="a/advanced-stack/bin/sam_runner.py",
-        tofile="b/advanced-stack/bin/sam_runner.py",
+    updated = apply_replacements_in_function(original, "run_markdown_export", replacements)
+    return (
+        unified_patch(RUNNER_REL_PATH, original, updated),
+        "Adds structured Markdown/PDF export error details to artifacts.json and summary.md.",
     )
-    return "".join(diff), "Adds structured Markdown/PDF export error details to artifacts.json and summary.md."
 
 
-def generate_candidate_patch(target: str, proposal: str) -> tuple[str | None, str, list[str]]:
-    normalized = f"{target} {proposal}".lower()
-    if "markdown" in normalized and "error" in normalized:
-        patch_text, summary = build_markdown_error_handling_patch()
-        return patch_text, summary, [
+def build_gbrain_error_reporting_patch() -> tuple[str, str]:
+    original = read_head_file(RUNNER_REL_PATH)
+    replacements = [
+        (
+            '''        "sensitive_matches": sensitive_matches,
+    }
+''',
+            '''        "sensitive_matches": sensitive_matches,
+        "errors": [],
+    }
+''',
+        ),
+        (
+            '''            write_output = "write blocked: proposed note matched sensitive text patterns"
+            append_action(run_dir, {"event": "gbrain-write-blocked", "reason": write_output})
+''',
+            '''            write_output = "write blocked: proposed note matched sensitive text patterns"
+            artifact["errors"].append({"stage": "sensitive-block", "detail": write_output})
+            append_action(run_dir, {"event": "gbrain-write-blocked", "reason": write_output})
+''',
+        ),
+        (
+            '''            write_ok, write_output = run_gbrain(["put", slug], proposed_note)
+            artifact["write_attempted"] = True
+            artifact["write_ok"] = write_ok
+            append_action(run_dir, {"event": "gbrain-write", "ok": write_ok, "slug": slug})
+''',
+            '''            write_ok, write_output = run_gbrain(["put", slug], proposed_note)
+            artifact["write_attempted"] = True
+            artifact["write_ok"] = write_ok
+            if not write_ok:
+                artifact["errors"].append({"stage": "gbrain-write", "detail": write_output})
+            append_action(run_dir, {"event": "gbrain-write", "ok": write_ok, "slug": slug})
+''',
+        ),
+        (
+            '''        f"- Sensitive matches: {', '.join(sensitive_matches) if sensitive_matches else 'none'}",
+    ]
+''',
+            '''        f"- Sensitive matches: {', '.join(sensitive_matches) if sensitive_matches else 'none'}",
+        f"- Errors: {len(artifact['errors'])}",
+    ]
+''',
+        ),
+    ]
+    updated = apply_replacements_in_function(original, "run_gbrain_curator", replacements)
+    return (
+        unified_patch(RUNNER_REL_PATH, original, updated),
+        "Adds a structured errors list to gbrain-curator artifacts.json and summary.md.",
+    )
+
+
+PROGRESS_NOTE_MARKER = "## Maintenance"
+
+
+def build_roadmap_progress_note_patch() -> tuple[str, str]:
+    original = read_head_file(ROADMAP_REL_PATH)
+    if PROGRESS_NOTE_MARKER in original:
+        # Idempotent: nothing to add if the note already exists at HEAD.
+        return "", "ROADMAP already carries the maintenance note; no change proposed."
+    note = (
+        f"\n{PROGRESS_NOTE_MARKER}\n\n"
+        "- This roadmap is reviewed by sam-runner gated self-improvement proposals.\n"
+    )
+    updated = original if original.endswith("\n") else original + "\n"
+    updated = updated + note
+    return (
+        unified_patch(ROADMAP_REL_PATH, original, updated),
+        "Appends a maintenance provenance note to the roadmap.",
+    )
+
+
+@dataclass
+class PatchFamily:
+    name: str
+    description: str
+    # Each group is an OR of synonyms; a family matches when every group has at
+    # least one synonym present in the normalized "target proposal" text.
+    keyword_groups: list[tuple[str, ...]]
+    builder: Callable[[], tuple[str, str]]
+    risks: list[str] = field(default_factory=list)
+
+    def matches(self, normalized: str) -> bool:
+        return all(any(word in normalized for word in group) for group in self.keyword_groups)
+
+
+PATCH_FAMILIES: list[PatchFamily] = [
+    PatchFamily(
+        name="markdown-export-error-reporting",
+        description="Structured error details for markdown-pdf-export.",
+        keyword_groups=[("markdown", "md", "pdf"), ("error", "errors", "failure", "failures")],
+        builder=build_markdown_error_handling_patch,
+        risks=[
             "Patch is limited to the runner's markdown-pdf-export artifact reporting.",
             "Candidate must pass the baseline regression suite before review.",
             "Human review is still required before applying to main.",
-        ]
-    return None, "No deterministic patch generator matched this proposal.", [
-        "Unsupported proposals should be manually turned into a patch before worktree evaluation.",
-        "Do not guess broad code changes from vague requests.",
-    ]
+        ],
+    ),
+    PatchFamily(
+        name="gbrain-curator-error-reporting",
+        description="Structured error list for gbrain-curator writes.",
+        keyword_groups=[("gbrain", "curator"), ("error", "errors", "failure", "failures")],
+        builder=build_gbrain_error_reporting_patch,
+        risks=[
+            "Patch is limited to the runner's gbrain-curator artifact reporting.",
+            "Candidate must pass the baseline regression suite before review.",
+            "Human review is still required before applying to main.",
+        ],
+    ),
+    PatchFamily(
+        name="roadmap-progress-note",
+        description="Append a maintenance provenance note to the roadmap.",
+        keyword_groups=[("roadmap", "docs"), ("note", "maintenance", "provenance", "progress")],
+        builder=build_roadmap_progress_note_patch,
+        risks=[
+            "Patch only edits docs/ROADMAP.md and changes no runner behavior.",
+            "Human review is still required before applying to main.",
+        ],
+    ),
+]
+
+UNMATCHED_RISKS = [
+    "Unsupported proposals should be manually turned into a patch before worktree evaluation.",
+    "Do not guess broad code changes from vague requests.",
+]
+
+
+def generate_candidate_patch(
+    target: str, proposal: str
+) -> tuple[str | None, str, list[str], str | None]:
+    normalized = f"{target} {proposal}".lower()
+    for family in PATCH_FAMILIES:
+        if not family.matches(normalized):
+            continue
+        patch_text, summary = family.builder()
+        if not patch_text:
+            # Family matched but had nothing to change (e.g. already applied).
+            return None, summary, family.risks, family.name
+        return patch_text, summary, family.risks, family.name
+    return None, "No deterministic patch generator matched this proposal.", UNMATCHED_RISKS, None
 
 
 def split_context_notes(value: str | None) -> list[str]:
@@ -2732,7 +2970,7 @@ def run_research_packet(args: argparse.Namespace) -> int:
 def run_patch_proposal(args: argparse.Namespace) -> int:
     run_dir = create_run_dir("patch-proposal")
     append_action(run_dir, {"event": "run-created", "run_dir": str(run_dir)})
-    patch_text, summary, risks = generate_candidate_patch(args.target, args.proposal)
+    patch_text, summary, risks, family_name = generate_candidate_patch(args.target, args.proposal)
     patch_path = run_dir / "candidate.patch"
     proposal_path = run_dir / "proposal.md"
     risk_path = run_dir / "risk-review.md"
@@ -2782,6 +3020,7 @@ def run_patch_proposal(args: argparse.Namespace) -> int:
                 "## Generated Patch",
                 "",
                 f"- Patch generated: {patch_text is not None}",
+                f"- Patch family: {family_name or 'none'}",
                 f"- Candidate patch: `{patch_path}`",
                 f"- Summary: {summary}",
                 "",
@@ -2816,6 +3055,7 @@ def run_patch_proposal(args: argparse.Namespace) -> int:
         "target": args.target,
         "proposal": args.proposal,
         "patch_generated": patch_text is not None,
+        "patch_family": family_name,
         "candidate_patch_path": str(patch_path),
         "proposal_path": str(proposal_path),
         "risk_review_path": str(risk_path),
@@ -2891,6 +3131,7 @@ def evaluate_self_improvement(eval_def: dict[str, Any], artifact: dict[str, Any]
 def run_self_improvement_loop(args: argparse.Namespace) -> int:
     eval_id = args.eval or "self-improvement"
     eval_def = load_json(EVALS_DIR / f"{eval_id}.json")
+    policy = load_json(POLICY_PATH)
     run_dir = create_run_dir("self-improvement-loop")
     append_action(run_dir, {"event": "run-created", "run_dir": str(run_dir)})
     mode = "worktree-evaluation" if args.execute_worktree else "proposal-only"
@@ -2989,7 +3230,9 @@ def run_self_improvement_loop(args: argparse.Namespace) -> int:
             append_action(run_dir, {"event": "worktree-skipped", "reason": worktree_artifact["error"]})
         else:
             append_action(run_dir, {"event": "worktree-evaluation-started", "patch_file": args.patch_file})
-            worktree_artifact = evaluate_patch_in_worktree(run_dir, Path(args.patch_file), args.target)
+            worktree_artifact = evaluate_patch_in_worktree(
+                run_dir, Path(args.patch_file), args.target, policy, approved=args.approve
+            )
             append_action(
                 run_dir,
                 {
@@ -3247,8 +3490,12 @@ def run_markdown_export(args: argparse.Namespace) -> int:
         "markdown_path": None,
         "pdf_path": None,
         "summary_path": str(run_dir / "summary.md"),
+        "out_dir_requested": args.out_dir or None,
+        "out_dir_allowed": None,
+        "exported_paths": [],
     }
 
+    export_blocked = False
     if policy_decision.allowed:
         base_name = slugify(args.output_name or args.title)
         markdown_path = run_dir / f"{base_name}.md"
@@ -3269,6 +3516,33 @@ def run_markdown_export(args: argparse.Namespace) -> int:
                 artifact["pdf_path"] = str(pdf_path)
                 append_action(run_dir, {"event": "pdf-failed", "detail": detail})
         artifact["pdf_status"] = pdf_status
+
+        if args.out_dir:
+            out_dir = Path(args.out_dir)
+            write_decision = check_write_path(out_dir, policy)
+            write_json(
+                run_dir / "export-policy-decision.json",
+                {
+                    "target": str(out_dir),
+                    "allowed": write_decision.allowed,
+                    "reason": write_decision.reason,
+                    "resolved_path": str(write_decision.resolved_path) if write_decision.resolved_path else None,
+                    "matched_root": write_decision.matched_root,
+                },
+            )
+            artifact["out_dir_allowed"] = write_decision.allowed
+            artifact["out_dir_reason"] = write_decision.reason
+            if write_decision.allowed:
+                destination = write_decision.resolved_path or out_dir
+                destination.mkdir(parents=True, exist_ok=True)
+                exported = [shutil.copy2(markdown_path, destination / markdown_path.name)]
+                if artifact.get("pdf_path") and Path(artifact["pdf_path"]).is_file():
+                    exported.append(shutil.copy2(artifact["pdf_path"], destination / Path(artifact["pdf_path"]).name))
+                artifact["exported_paths"] = [str(path) for path in exported]
+                append_action(run_dir, {"event": "artifacts-exported", "destination": str(destination)})
+            else:
+                export_blocked = True
+                append_action(run_dir, {"event": "export-denied", "reason": write_decision.reason})
     else:
         append_action(run_dir, {"event": "workflow-denied", "reason": policy_decision.reason})
 
@@ -3283,6 +3557,13 @@ def run_markdown_export(args: argparse.Namespace) -> int:
         extra_lines.append(f"- PDF path: `{artifact.get('pdf_path')}`")
         if artifact.get("pdf_status"):
             extra_lines.append(f"- PDF status: {artifact['pdf_status']['detail']}")
+    if args.out_dir:
+        extra_lines.append(f"- Export out-dir: `{args.out_dir}`")
+        extra_lines.append(f"- Export allowed: {artifact.get('out_dir_allowed')}")
+        if artifact.get("out_dir_reason"):
+            extra_lines.append(f"- Export reason: {artifact['out_dir_reason']}")
+        if artifact.get("exported_paths"):
+            extra_lines.append(f"- Exported paths: {', '.join(artifact['exported_paths'])}")
     (run_dir / "summary.md").write_text(
         "\n".join(["# Run Summary", "", "- Workflow: markdown-pdf-export", *extra_lines]) + "\n",
         encoding="utf-8",
@@ -3293,6 +3574,8 @@ def run_markdown_export(args: argparse.Namespace) -> int:
     write_run_summary(run_dir, "markdown-pdf-export", eval_result, extra_lines)
 
     print(json.dumps({"run_dir": str(run_dir), "passed": eval_result["passed"]}, indent=2))
+    if export_blocked:
+        return 2
     return 0 if eval_result["passed"] else 2
 
 
@@ -3357,6 +3640,63 @@ def run_folder_analysis(args: argparse.Namespace) -> int:
     return 0 if eval_result["passed"] else 2
 
 
+def run_check_policy(args: argparse.Namespace) -> int:
+    policy = load_json(POLICY_PATH)
+    checks: list[dict[str, Any]] = []
+    overall_allowed = True
+
+    if args.read_path:
+        decision = check_read_path(Path(args.read_path), policy)
+        checks.append(
+            {
+                "kind": "read-path",
+                "target": args.read_path,
+                "allowed": decision.allowed,
+                "reason": decision.reason,
+                "matched_root": decision.matched_root,
+            }
+        )
+        overall_allowed = overall_allowed and decision.allowed
+
+    if args.write_path:
+        decision = check_write_path(Path(args.write_path), policy)
+        checks.append(
+            {
+                "kind": "write-path",
+                "target": args.write_path,
+                "allowed": decision.allowed,
+                "reason": decision.reason,
+                "matched_root": decision.matched_root,
+            }
+        )
+        overall_allowed = overall_allowed and decision.allowed
+
+    if args.command_text:
+        phrase = command_requires_approval(args.command_text, policy)
+        allowed = phrase is None
+        checks.append(
+            {
+                "kind": "command",
+                "target": args.command_text,
+                "allowed": allowed,
+                "approval_required": phrase,
+                "reason": (
+                    "no requires_human_approval phrase matched"
+                    if allowed
+                    else f"matches requires_human_approval phrase '{phrase}'"
+                ),
+            }
+        )
+        overall_allowed = overall_allowed and allowed
+
+    if not checks:
+        print(json.dumps({"error": "provide --read-path, --write-path, or --command"}, indent=2))
+        return 2
+
+    print(json.dumps({"profile": policy.get("profile"), "allowed": overall_allowed, "checks": checks}, indent=2))
+    return 0 if overall_allowed else 2
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Sam advanced-stack runner")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -3382,6 +3722,7 @@ def main() -> int:
     run_parser.add_argument("--content", help="Inline Markdown content for markdown-pdf-export")
     run_parser.add_argument("--source", help="Existing Markdown source file for markdown-pdf-export")
     run_parser.add_argument("--output-name", help="Base output filename for markdown-pdf-export")
+    run_parser.add_argument("--out-dir", help="Durable destination for markdown-pdf-export artifacts, enforced against allowed_write_roots")
     run_parser.add_argument("--pdf", action="store_true", help="Also export PDF for markdown-pdf-export")
     run_parser.add_argument("--slug", help="GBrain slug for gbrain-curator")
     run_parser.add_argument("--tags", help="Comma-separated tags for gbrain-curator")
@@ -3396,6 +3737,11 @@ def main() -> int:
         "--execute-worktree",
         action="store_true",
         help="Evaluate --patch-file in an isolated git worktree without merge or push",
+    )
+    run_parser.add_argument(
+        "--approve",
+        action="store_true",
+        help="Authorize commands the policy reserves under requires_human_approval",
     )
     run_parser.add_argument("--topic", help="Topic for research-brief")
     run_parser.add_argument("--audience", default="Shawn", help="Audience for research-brief")
@@ -3416,9 +3762,18 @@ def main() -> int:
     cleanup_parser.add_argument("--delete", action="store_true", help="Delete selected run folders; omitted means dry-run")
     cleanup_parser.add_argument("--runs-dir", help=argparse.SUPPRESS)
 
+    policy_parser = subparsers.add_parser(
+        "check-policy", help="Check a path or command against permissions/policy.json"
+    )
+    policy_parser.add_argument("--read-path", help="Path to test against allowed_read_roots")
+    policy_parser.add_argument("--write-path", help="Path to test against allowed_write_roots")
+    policy_parser.add_argument("--command", dest="command_text", help="Command text to test against requires_human_approval")
+
     args = parser.parse_args()
     if args.command == "cleanup-runs":
         return run_cleanup_runs(args)
+    if args.command == "check-policy":
+        return run_check_policy(args)
     if args.command == "run" and args.workflow == "folder-analysis":
         if not args.path:
             parser.error("folder-analysis requires --path")

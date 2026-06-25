@@ -37,6 +37,9 @@ Last updated: 2026-06-24
 - [x] Add guarded self-improvement worktree evaluation.
 - [x] Add dry-run-first run folder cleanup.
 - [x] Add a reusable test suite for runner behavior.
+- [x] Enforce `permissions/policy.json` write roots, disallowed patterns, and human-approval commands at runtime.
+- [x] Add `check-policy` subcommand to test paths and commands against the policy.
+- [x] Add policy-enforced durable artifact export (`--out-dir`).
 
 ## Phase 4: Evals
 
@@ -51,8 +54,8 @@ Last updated: 2026-06-24
 - [x] Add research packet regression tests.
 - [x] Add self-improvement worktree regression tests.
 - [x] Add run-retention cleanup regression tests.
-- [ ] Add opt-in GBrain write regression test.
-- [ ] Add PDF export regression test to default suite or opt-in suite.
+- [x] Add opt-in GBrain write regression test.
+- [x] Add PDF export regression test to default suite or opt-in suite.
 
 ## Phase 5: Gated Self-Improvement
 
@@ -60,8 +63,9 @@ Last updated: 2026-06-24
 - [x] Record baseline score.
 - [x] Run eval suite after each change.
 - [x] Keep only changes that improve score and pass safety checks.
+- [x] Block `requires_human_approval` commands during worktree evaluation unless `--approve` is supplied.
 - [ ] Require Shawn approval before merge or release.
-- [ ] Add richer proposal families beyond Markdown export error handling.
+- [x] Add richer proposal families beyond Markdown export error handling (gbrain-curator error reporting, roadmap maintenance note) via a patch-family registry.
 
 ## Phase 6: Research Helper
 

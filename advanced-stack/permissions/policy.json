@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "updated": "2026-06-23",
+  "version": 2,
+  "updated": "2026-06-24",
   "profile": "sam",
   "allowed_read_roots": [
     "~/Desktop/projects",
@@ -63,5 +63,5 @@
     "purchase services"
   ],
   "default_mode": "dry-run-for-risky-actions",
-  "notes": "This is the initial Sam advanced-stack policy. Treat it as a guardrail document until a runner enforces it automatically."
+  "notes": "sam-runner enforces this policy: allowed_read_roots gate folder/source reads, allowed_write_roots and disallowed_path_patterns gate run folders and durable exports, and requires_human_approval blocks matching commands in worktree evaluation unless --approve is passed. Use 'sam-runner check-policy' to test a path or command against this policy."
 }
