@@ -94,6 +94,15 @@ Last updated: 2026-06-24
 - [ ] Walk through the training plan with real runs.
 - [ ] Capture Shawn's questions as future docs improvements.
 
+## Phase 8: Usability And Reliability
+
+- [ ] Add recent-run visibility.
+- [ ] Improve live scholarly API retry/backoff.
+- [ ] Smooth the GBrain review-to-write flow if training shows the current rerun flow is too awkward.
+- [ ] Create a short operator playbook.
+
+Detailed remaining work is tracked in `REMAINING_WORK_PLAN.md`.
+
 ## Decisions
 
 - ModernClaw should not absorb this stack as default product behavior.
