@@ -41,6 +41,7 @@ Initial skills:
 - `markdown-pdf-export`
 - `evaluation-harness`
 - `self-improvement-loop`
+- `release-approval`
 
 ### 3. Validation Layer: Eureka-Inspired Scorecards
 
@@ -73,6 +74,8 @@ It may only run when:
 - no auto-push or auto-merge occurs
 - safety checks pass
 - Shawn approves merge/release decisions
+
+Approval is recorded through the `release-approval` workflow before merge, push, deploy, or release. That workflow creates evidence and a risk review, but it does not perform the follow-on action.
 
 ## Supporting Guardrails
 
@@ -107,7 +110,7 @@ Recommended files:
 
 ## Near-Term Implementation
 
-The current scaffold includes working runner slices for `folder-analysis`, `markdown-pdf-export`, `gbrain-curator`, `self-improvement-loop`, `patch-proposal`, `research-brief`, and `literature-scan`.
+The current scaffold includes working runner slices for `folder-analysis`, `markdown-pdf-export`, `gbrain-curator`, `self-improvement-loop`, `patch-proposal`, `release-approval`, `research-brief`, `literature-scan`, and `research-packet`.
 
 Use:
 
@@ -137,6 +140,13 @@ Use:
   --target runner \
   --proposal "Improve markdown export error handling"
 
+~/.hermes/profiles/sam/advanced-stack/bin/sam-runner run release-approval \
+  --approval-scope merge \
+  --target main \
+  --proposal "Approve merge after regression tests pass" \
+  --eval release-approval \
+  --approve
+
 ~/.hermes/profiles/sam/advanced-stack/bin/sam-runner run research-brief \
   --topic "GBrain, OpenSkills, Eureka, and Karpathy-style self-improvement loops" \
   --audience "Shawn" \
@@ -164,6 +174,8 @@ The worktree mode records baseline and candidate test results, but it does not m
 
 `patch-proposal` is the bridge between a human-readable improvement request and worktree evaluation. It creates a patch packet with `candidate.patch`, `proposal.md`, `risk-review.md`, and `recommended-test-command.md`. The first supported deterministic patch family is Markdown export error reporting.
 
+`release-approval` is the human approval evidence gate. It creates `approval.md`, `risk-review.md`, `artifacts.json`, and an eval result. It passes only when `--approve` is supplied, and it records that no merge, push, deploy, release, or source mutation occurred.
+
 `research-brief` creates `brief.md`, `source-notes.md`, `open-questions.md`, and a scorecard. It can run from plain context notes or consume a previous `literature-scan` run through `--scan-run`.
 
 `literature-scan` is the source-discovery workflow. It creates a source table, papers JSON, search strategy, evidence map, excluded-source notes, and a scorecard. Live lookup supports OpenAlex for broad scholarly search, PubMed for biomedical/health topics, and arXiv for fast-moving preprints in computer science, math, physics, and related fields. Each source receives a transparent quality score with reasons and cautions. Optional Crossref enrichment validates DOI metadata and adds publisher, container title, published date, and reference count when available. Optional Semantic Scholar enrichment adds citation counts, influential citation counts, sampled references, and sampled citing papers when available.
@@ -185,6 +197,6 @@ Regression tests:
 
 `test-runner` is the full user-facing suite. `test-runner-baseline` is the non-recursive baseline suite used inside self-improvement proposal runs; it skips the self-improvement test so a proposal cannot call itself indefinitely.
 
-The regression coverage includes allowed and denied folder analysis, Markdown export, denied sensitive source reads, GBrain dry-run, sensitive GBrain write blocking, proposal-only self-improvement behavior, scorecard fields, guarded worktree patch evaluation, generated patch proposal evaluation, research brief generation, scan-backed research briefs, research packets, packet synthesis, research-packet GBrain review gating, fixture-backed literature scanning, source-quality scoring, Crossref enrichment from fixtures, Semantic Scholar enrichment from fixtures, and run-retention cleanup behavior.
+The regression coverage includes allowed and denied folder analysis, Markdown export, denied sensitive source reads, GBrain dry-run, sensitive GBrain write blocking, proposal-only self-improvement behavior, scorecard fields, guarded worktree patch evaluation, generated patch proposal evaluation, explicit release approval gating, research brief generation, scan-backed research briefs, research packets, packet synthesis, research-packet GBrain review gating, fixture-backed literature scanning, source-quality scoring, Crossref enrichment from fixtures, Semantic Scholar enrichment from fixtures, and run-retention cleanup behavior.
 
 Next build target: improve PDF layout for long packet exports.

@@ -66,7 +66,7 @@ Last updated: 2026-06-24
 - [x] Run eval suite after each change.
 - [x] Keep only changes that improve score and pass safety checks.
 - [x] Block `requires_human_approval` commands during worktree evaluation unless `--approve` is supplied.
-- [ ] Require Shawn approval before merge or release.
+- [x] Require Shawn approval before merge or release.
 - [x] Add richer proposal families beyond Markdown export error handling (gbrain-curator error reporting, roadmap maintenance note) via a patch-family registry.
 
 ## Phase 6: Research Helper

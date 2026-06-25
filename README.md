@@ -44,6 +44,13 @@ sam-runner run patch-proposal \
   --target runner \
   --proposal "Improve markdown export error handling"
 
+sam-runner run release-approval \
+  --approval-scope merge \
+  --target main \
+  --proposal "Approve merge after regression tests pass" \
+  --eval release-approval \
+  --approve
+
 sam-runner run research-brief \
   --topic "GBrain, OpenSkills, Eureka, and Karpathy-style self-improvement loops" \
   --audience "Shawn" \
@@ -68,6 +75,19 @@ sam-runner run self-improvement-loop \
 ```
 
 This records baseline and candidate results, but it does not merge or push.
+
+Before a merge, push, deploy, or release, record explicit approval:
+
+```bash
+sam-runner run release-approval \
+  --approval-scope release \
+  --target sam-hermes-stack \
+  --proposal "Approve release after audited tests pass" \
+  --eval release-approval \
+  --approve
+```
+
+`release-approval` writes an approval packet and risk review. It does not perform the follow-on action itself.
 
 `patch-proposal` writes a run folder with `proposal.md`, `risk-review.md`, `recommended-test-command.md`, and `candidate.patch` when the proposal matches a supported deterministic patch family. The matched family is recorded as `patch_family` in `artifacts.json`. Current families:
 

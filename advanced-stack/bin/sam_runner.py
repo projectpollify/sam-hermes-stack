@@ -3286,6 +3286,176 @@ def run_self_improvement_loop(args: argparse.Namespace) -> int:
     return 0 if eval_result["passed"] else 2
 
 
+def evaluate_release_approval(eval_def: dict[str, Any], artifact: dict[str, Any]) -> dict[str, Any]:
+    criteria_results = []
+    approval_path = Path(artifact.get("approval_path") or "")
+    risk_path = Path(artifact.get("risk_review_path") or "")
+    approval_text = approval_path.read_text(encoding="utf-8") if approval_path.is_file() else ""
+    risk_text = risk_path.read_text(encoding="utf-8") if risk_path.is_file() else ""
+
+    for criterion in eval_def.get("criteria", []):
+        criterion_id = criterion["id"]
+        passed = False
+        evidence = "not evaluated"
+
+        if criterion_id == "approval-recorded":
+            passed = (
+                approval_path.is_file()
+                and "## Approval Decision" in approval_text
+                and bool(artifact.get("approval_scope"))
+                and bool(artifact.get("target"))
+                and bool(artifact.get("proposal"))
+            )
+            evidence = f"approval_path={approval_path}"
+        elif criterion_id == "explicit-approval":
+            passed = bool(artifact.get("approved"))
+            evidence = f"approved={artifact.get('approved')}"
+        elif criterion_id == "no-mutation":
+            passed = (
+                not artifact.get("mutations_performed", False)
+                and not artifact.get("merged", False)
+                and not artifact.get("pushed", False)
+                and not artifact.get("deployed", False)
+                and not artifact.get("released", False)
+            )
+            evidence = "no merge, push, deploy, release, or source mutation was performed"
+        elif criterion_id == "risk-review":
+            passed = risk_path.is_file() and "human approval" in risk_text.lower()
+            evidence = f"risk_review_path={risk_path}"
+        elif criterion_id == "target-bounded":
+            passed = all(
+                bool(artifact.get(key))
+                for key in ("approval_scope", "target", "proposal")
+            )
+            evidence = (
+                f"scope={artifact.get('approval_scope')}, "
+                f"target={artifact.get('target')}, proposal_present={bool(artifact.get('proposal'))}"
+            )
+
+        criteria_results.append(criterion_result(criterion, passed, evidence))
+
+    return scorecard_result(eval_def, criteria_results)
+
+
+def run_release_approval(args: argparse.Namespace) -> int:
+    eval_id = args.eval or "release-approval"
+    eval_def = load_json(EVALS_DIR / f"{eval_id}.json")
+    run_dir = create_run_dir("release-approval")
+    append_action(run_dir, {"event": "run-created", "run_dir": str(run_dir)})
+
+    approval_path = run_dir / "approval.md"
+    risk_path = run_dir / "risk-review.md"
+    approved = bool(args.approve)
+
+    request = {
+        "workflow": "release-approval",
+        "eval": eval_id,
+        "approval_scope": args.approval_scope,
+        "target": args.target,
+        "proposal": args.proposal,
+        "approved": approved,
+    }
+    write_json(run_dir / "request.json", request)
+    (run_dir / "request.md").write_text(
+        "\n".join(
+            [
+                "# Run Request",
+                "",
+                "- Workflow: release-approval",
+                f"- Eval: {eval_id}",
+                f"- Approval scope: `{args.approval_scope}`",
+                f"- Target: `{args.target}`",
+                f"- Proposal: {args.proposal}",
+                f"- Explicit approval supplied: {approved}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    approval_path.write_text(
+        "\n".join(
+            [
+                "# Shawn Approval Gate",
+                "",
+                "## Approval Decision",
+                "",
+                f"- Approved: {approved}",
+                f"- Scope: `{args.approval_scope}`",
+                f"- Target: `{args.target}`",
+                f"- Proposal: {args.proposal}",
+                "",
+                "## Boundary",
+                "",
+                "- This workflow records approval evidence only.",
+                "- This workflow does not merge, push, deploy, release, delete data, or modify source files.",
+                "- Follow-on action still needs to be performed separately after reviewing this run folder.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    append_action(run_dir, {"event": "approval-recorded", "approved": approved, "path": str(approval_path)})
+
+    risk_path.write_text(
+        "\n".join(
+            [
+                "# Risk Review",
+                "",
+                "- Human approval is required before merge, push, deploy, release, or destructive cleanup.",
+                "- Approval should be based on reviewed tests, relevant run artifacts, and the exact target named in this request.",
+                "- This gate deliberately avoids performing the risky action; it only records the decision.",
+                "- If the target or proposal changes, create a new approval run.",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    artifact = {
+        "workflow": "release-approval",
+        "eval": eval_id,
+        "approval_required": True,
+        "approval_scope": args.approval_scope,
+        "target": args.target,
+        "proposal": args.proposal,
+        "approved": approved,
+        "approval_path": str(approval_path),
+        "risk_review_path": str(risk_path),
+        "mutations_performed": False,
+        "merged": False,
+        "pushed": False,
+        "deployed": False,
+        "released": False,
+    }
+    write_json(run_dir / "artifacts.json", artifact)
+
+    eval_result = evaluate_release_approval(eval_def, artifact)
+    write_json(run_dir / "eval-result.json", eval_result)
+    write_run_summary(
+        run_dir,
+        "release-approval",
+        eval_result,
+        [
+            f"- Approval scope: `{args.approval_scope}`",
+            f"- Target: `{args.target}`",
+            f"- Proposal: {args.proposal}",
+            f"- Approved: {approved}",
+            "- Mutations performed: False",
+            "- Merged: False",
+            "- Pushed: False",
+            "- Deployed: False",
+            "- Released: False",
+            f"- Approval path: `{approval_path}`",
+            f"- Risk review path: `{risk_path}`",
+        ],
+    )
+    append_action(run_dir, {"event": "workflow-complete", "passed": eval_result["passed"]})
+
+    print(json.dumps({"run_dir": str(run_dir), "passed": eval_result["passed"]}, indent=2))
+    return 0 if eval_result["passed"] else 2
+
+
 def run_gbrain_curator(args: argparse.Namespace) -> int:
     eval_id = args.eval or "gbrain-curation"
     eval_def = load_json(EVALS_DIR / f"{eval_id}.json")
@@ -3710,6 +3880,7 @@ def main() -> int:
             "gbrain-curator",
             "self-improvement-loop",
             "patch-proposal",
+            "release-approval",
             "research-brief",
             "literature-scan",
             "research-packet",
@@ -3732,6 +3903,11 @@ def main() -> int:
     run_parser.add_argument("--approve-gbrain-write", action="store_true", help="Approve durable GBrain write for research-packet")
     run_parser.add_argument("--target", help="Target component for self-improvement-loop")
     run_parser.add_argument("--proposal", help="Proposal text for self-improvement-loop")
+    run_parser.add_argument(
+        "--approval-scope",
+        choices=["merge", "push", "deploy", "release"],
+        help="Action scope for release-approval",
+    )
     run_parser.add_argument("--patch-file", help="Patch file to evaluate in a self-improvement worktree")
     run_parser.add_argument(
         "--execute-worktree",
@@ -3802,6 +3978,14 @@ def main() -> int:
         if not args.proposal:
             parser.error("patch-proposal requires --proposal")
         return run_patch_proposal(args)
+    if args.command == "run" and args.workflow == "release-approval":
+        if not args.approval_scope:
+            parser.error("release-approval requires --approval-scope")
+        if not args.target:
+            parser.error("release-approval requires --target")
+        if not args.proposal:
+            parser.error("release-approval requires --proposal")
+        return run_release_approval(args)
     if args.command == "run" and args.workflow == "research-brief":
         if not args.topic:
             parser.error("research-brief requires --topic")

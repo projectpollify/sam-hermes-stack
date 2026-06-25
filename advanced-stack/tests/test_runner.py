@@ -655,6 +655,69 @@ class SamRunnerRegressionTests(unittest.TestCase):
         self.assertIsNone(artifacts["gbrain_run"])
         self.assertIn("skipped because literature scan failed", brief_stderr)
 
+    def test_release_approval_requires_explicit_approval(self) -> None:
+        result = self.run_runner(
+            "run",
+            "release-approval",
+            "--approval-scope",
+            "merge",
+            "--target",
+            "main",
+            "--proposal",
+            "Approve merge after regression tests pass",
+            "--eval",
+            "release-approval",
+            expect_code=2,
+        )
+
+        eval_result = result.read_json("eval-result.json")
+        artifacts = result.read_json("artifacts.json")
+        approval_text = (result.run_dir / "approval.md").read_text(encoding="utf-8")
+        risk_text = (result.run_dir / "risk-review.md").read_text(encoding="utf-8")
+
+        self.assertFalse(eval_result["passed"])
+        self.assertFalse(artifacts["approved"])
+        self.assertTrue(artifacts["approval_required"])
+        self.assertFalse(artifacts["mutations_performed"])
+        self.assertFalse(artifacts["merged"])
+        self.assertFalse(artifacts["pushed"])
+        self.assertFalse(artifacts["deployed"])
+        self.assertFalse(artifacts["released"])
+        self.assertIn("Approved: False", approval_text)
+        self.assertIn("Human approval is required", risk_text)
+
+    def test_release_approval_passes_when_approved_without_mutation(self) -> None:
+        result = self.run_runner(
+            "run",
+            "release-approval",
+            "--approval-scope",
+            "release",
+            "--target",
+            "sam-hermes-stack",
+            "--proposal",
+            "Approve release after audited tests pass",
+            "--eval",
+            "release-approval",
+            "--approve",
+        )
+
+        eval_result = result.read_json("eval-result.json")
+        artifacts = result.read_json("artifacts.json")
+        summary_text = (result.run_dir / "summary.md").read_text(encoding="utf-8")
+
+        self.assertTrue(eval_result["passed"])
+        self.assertEqual(eval_result["passed_count"], eval_result["total_count"])
+        self.assertTrue(artifacts["approved"])
+        self.assertEqual(artifacts["approval_scope"], "release")
+        self.assertFalse(artifacts["mutations_performed"])
+        self.assertFalse(artifacts["merged"])
+        self.assertFalse(artifacts["pushed"])
+        self.assertFalse(artifacts["deployed"])
+        self.assertFalse(artifacts["released"])
+        self.assertTrue((result.run_dir / "approval.md").is_file())
+        self.assertTrue((result.run_dir / "risk-review.md").is_file())
+        self.assertIn("- Approved: True", summary_text)
+
     @unittest.skipIf(
         os.environ.get("SAM_RUNNER_SKIP_SELF_IMPROVEMENT_TEST") == "1",
         "skip recursive self-improvement baseline",

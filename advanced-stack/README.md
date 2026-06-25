@@ -30,6 +30,7 @@ advanced-stack/
     markdown-export.json
     permission-denial.json
     research-brief.json
+    release-approval.json
     self-improvement.json
   runs/
   logs/
@@ -132,6 +133,13 @@ Current supported workflows:
   --target runner \
   --proposal "Improve markdown export error handling"
 
+~/.hermes/profiles/sam/advanced-stack/bin/sam-runner run release-approval \
+  --approval-scope merge \
+  --target main \
+  --proposal "Approve merge after regression tests pass" \
+  --eval release-approval \
+  --approve
+
 ~/.hermes/profiles/sam/advanced-stack/bin/sam-runner run research-packet \
   --topic "local-first AI memory systems" \
   --domain "computer science" \
@@ -163,6 +171,7 @@ The runner can:
 - execute the `research-packet` workflow to chain literature scan to research brief to optional GBrain curation and packet export
 - execute the `patch-proposal` workflow for supported deterministic patch families
 - execute the `self-improvement-loop` workflow in proposal-only or isolated worktree-evaluation mode
+- execute the `release-approval` workflow to record explicit Shawn approval before merge, push, deploy, or release
 - list or delete old run folders with `cleanup-runs`
 - evaluate the result against `evals/folder-analysis.json`
 - evaluate Markdown/PDF artifacts against `evals/markdown-export.json`
@@ -171,6 +180,7 @@ The runner can:
 - evaluate literature scans against `evals/literature-scan.json`
 - evaluate research packets against `evals/research-packet.json`
 - evaluate self-improvement proposals against `evals/self-improvement.json`
+- evaluate explicit approval gates against `evals/release-approval.json`
 
 `gbrain-curator` defaults to dry-run. It only writes to GBrain when `--write` is explicitly supplied.
 
@@ -179,6 +189,8 @@ The runner can:
 `research-packet` now writes `packet-synthesis.md` with an executive summary, read-first recommendations, claims/evidence table, and evidence gaps. The packet export includes that synthesis before the raw source table and brief.
 
 Durable research-packet writes to GBrain require two explicit choices: `--write` and `--approve-gbrain-write`. Supplying `--write` by itself creates `gbrain-review.md`, records the skipped write, and leaves GBrain unchanged.
+
+`release-approval` creates an approval packet for merge, push, deploy, or release decisions. It passes only when `--approve` is supplied, and it does not perform the follow-on action itself.
 
 For PubMed/NCBI usage, set `SAM_RUNNER_NCBI_EMAIL` in the shell environment when running frequent scans.
 For frequent Semantic Scholar usage, set `SEMANTIC_SCHOLAR_API_KEY` in the shell environment.

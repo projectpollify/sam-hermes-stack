@@ -90,6 +90,7 @@ sam-hermes-stack/
       permission-denial.json
       research-brief.json
       research-packet.json
+      release-approval.json
       self-improvement.json
     permissions/
       policy.json
@@ -107,6 +108,7 @@ sam-hermes-stack/
       markdown-pdf-export/
       research-brief/
       research-packet/
+      release-approval/
       self-improvement-loop/
 ```
 
@@ -147,6 +149,7 @@ Current skill folders:
 - `markdown-pdf-export`
 - `research-brief`
 - `research-packet`
+- `release-approval`
 - `self-improvement-loop`
 
 ### Validation Layer: Local Evals
@@ -173,7 +176,7 @@ The current loop can:
 
 It does not merge, push, deploy, or mutate the main worktree.
 
-The remaining planned gate is explicit Shawn approval before merge or release.
+Explicit Shawn approval before merge, push, deploy, or release is recorded through the `release-approval` workflow. That workflow writes approval evidence and a risk review, but it does not perform the follow-on action itself.
 
 ## Permission Policy
 
@@ -285,6 +288,7 @@ Supported workflows:
 - `gbrain-curator`
 - `self-improvement-loop`
 - `patch-proposal`
+- `release-approval`
 - `research-brief`
 - `literature-scan`
 - `research-packet`
@@ -624,7 +628,7 @@ Behavior:
 
 Commands matching policy approval phrases are blocked unless `--approve` is supplied.
 
-Remaining planned work: explicit Shawn approval before merge or release.
+The `release-approval` workflow now records the explicit human approval gate before merge, push, deploy, or release. It passes only when `--approve` is supplied and records that it did not mutate source files or perform the risky follow-on action.
 
 ### Cleanup Runs
 
@@ -740,7 +744,6 @@ c429a88 Add run cleanup maintenance command
 
 High-priority remaining work:
 
-- Build the explicit Shawn approval gate before merge or release.
 - Improve long research-packet PDF layout.
 
 Operational adoption work:
