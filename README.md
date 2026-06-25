@@ -115,10 +115,18 @@ advanced-stack/bin/test-runner-baseline
 
 `test-runner` is the full suite. `test-runner-baseline` is the non-recursive suite used inside proposal-only self-improvement runs.
 
-The default suite is hermetic. Two tests touch real external tools and stay skipped unless opted in:
+The default suite is hermetic. Opt-in tests touch real external tools and live services and stay skipped unless explicitly enabled:
 
 ```bash
 SAM_RUNNER_RUN_OPTIN_TESTS=1 advanced-stack/bin/test-runner
 ```
 
-These exercise the real PDF exporter (when `~/.codex/skills/document-exporter/scripts/md_to_pdf.py` exists) and a real `gbrain put`/`delete` round-trip (when `gbrain` and `~/gbrain` are present). Each skips gracefully if its tool is missing, and the GBrain test writes to a throwaway slug it deletes afterward.
+These exercise:
+
+- the real PDF exporter when `~/.codex/skills/document-exporter/scripts/md_to_pdf.py` exists
+- a real `gbrain put`/`get`/`delete` round-trip when `gbrain` and `~/gbrain` are present
+- a real approved `research-packet` durable write to GBrain using fixture-backed research inputs
+- live OpenAlex, PubMed, and arXiv scholarly lookups
+- live Semantic Scholar enrichment when `SEMANTIC_SCHOLAR_API_KEY` is configured
+
+Each skips gracefully when its required tool or credential is missing. Durable GBrain tests write to unique throwaway slugs and delete them afterward.

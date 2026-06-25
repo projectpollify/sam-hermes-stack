@@ -22,6 +22,7 @@ FIXTURES_DIR = STACK_ROOT / "tests" / "fixtures"
 # and the underlying tool is actually present.
 RUN_OPTIN_TESTS = os.environ.get("SAM_RUNNER_RUN_OPTIN_TESTS") == "1"
 PDF_EXPORT_SCRIPT = Path.home() / ".codex" / "skills" / "document-exporter" / "scripts" / "md_to_pdf.py"
+SEMANTIC_SCHOLAR_API_KEY = os.environ.get("SEMANTIC_SCHOLAR_API_KEY")
 GBRAIN_BIN_CANDIDATES = [
     Path.home() / ".bun" / "bin" / "gbrain",
     Path("/opt/homebrew/bin/gbrain"),
@@ -39,6 +40,19 @@ def gbrain_binary() -> Path | None:
 
 def gbrain_available() -> bool:
     return gbrain_binary() is not None and GBRAIN_REPO.is_dir()
+
+
+def delete_gbrain_slug(slug: str) -> None:
+    binary = gbrain_binary()
+    if not binary:
+        return
+    subprocess.run(
+        [str(binary), "delete", slug],
+        cwd=str(GBRAIN_REPO),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 class RunnerResult:
@@ -81,6 +95,44 @@ class SamRunnerRegressionTests(unittest.TestCase):
         self.assertEqual(
             completed.returncode,
             expect_code,
+            msg=f"stdout:\n{completed.stdout}\n\nstderr:\n{completed.stderr}",
+        )
+        self.assertTrue(completed.stdout.strip(), msg="runner did not emit JSON")
+        result = RunnerResult(completed)
+        self.assertTrue(result.run_dir.is_dir(), msg=f"missing run dir: {result.run_dir}")
+        self.assertTrue(is_relative_to(result.run_dir, RUNS_DIR), msg="run dir is outside runs/")
+        return result
+
+    def run_live_runner_or_skip(self, *args: str) -> RunnerResult:
+        completed = subprocess.run(
+            [str(RUNNER), *args],
+            cwd=str(STACK_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if completed.returncode != 0:
+            combined = f"{completed.stdout}\n{completed.stderr}".lower()
+            transient_markers = [
+                "timed out",
+                "timeouterror",
+                "temporary failure",
+                "service unavailable",
+                "too many requests",
+                "http error 429",
+                "http error 500",
+                "http error 502",
+                "http error 503",
+                "http error 504",
+                "connection reset",
+                "remote end closed connection",
+                "network is unreachable",
+            ]
+            if any(marker in combined for marker in transient_markers):
+                self.skipTest(f"live upstream unavailable or rate-limited: {completed.stderr.strip() or completed.stdout.strip()}")
+        self.assertEqual(
+            completed.returncode,
+            0,
             msg=f"stdout:\n{completed.stdout}\n\nstderr:\n{completed.stderr}",
         )
         self.assertTrue(completed.stdout.strip(), msg="runner did not emit JSON")
@@ -1063,6 +1115,131 @@ new file mode 100644
         self.assertGreater(pdf_path.stat().st_size, 0)
 
     @unittest.skipUnless(
+        RUN_OPTIN_TESTS,
+        "live scholarly opt-in not enabled (set SAM_RUNNER_RUN_OPTIN_TESTS=1)",
+    )
+    def test_literature_scan_uses_live_openalex_with_crossref(self) -> None:
+        result = self.run_live_runner_or_skip(
+            "run",
+            "literature-scan",
+            "--topic",
+            "transformer language models",
+            "--domain",
+            "computer science",
+            "--database",
+            "openalex",
+            "--limit",
+            "3",
+            "--enrich-crossref",
+            "--eval",
+            "literature-scan",
+        )
+
+        eval_result = result.read_json("eval-result.json")
+        artifacts = result.read_json("artifacts.json")
+        enrichment = Path(artifacts["crossref_enrichment_path"] or "")
+
+        self.assertTrue(eval_result["passed"])
+        self.assertEqual(artifacts["search_mode"], "live")
+        self.assertEqual(artifacts["source_database"], "OpenAlex")
+        self.assertGreater(artifacts["sources_count"], 0)
+        self.assertTrue(artifacts["crossref_requested"])
+        self.assertEqual(artifacts["crossref_mode"], "live")
+        self.assertTrue(enrichment.is_file())
+        self.assertGreaterEqual(artifacts["crossref_attempts"], 1)
+
+    @unittest.skipUnless(
+        RUN_OPTIN_TESTS,
+        "live scholarly opt-in not enabled (set SAM_RUNNER_RUN_OPTIN_TESTS=1)",
+    )
+    def test_literature_scan_uses_live_pubmed(self) -> None:
+        result = self.run_live_runner_or_skip(
+            "run",
+            "literature-scan",
+            "--topic",
+            "hypertension randomized controlled trial",
+            "--domain",
+            "biomedical",
+            "--database",
+            "pubmed",
+            "--limit",
+            "3",
+            "--eval",
+            "literature-scan",
+        )
+
+        eval_result = result.read_json("eval-result.json")
+        artifacts = result.read_json("artifacts.json")
+        papers = json.loads(Path(artifacts["papers_json_path"]).read_text(encoding="utf-8"))
+
+        self.assertTrue(eval_result["passed"])
+        self.assertEqual(artifacts["search_mode"], "live")
+        self.assertEqual(artifacts["source_database"], "PubMed")
+        self.assertGreater(artifacts["sources_count"], 0)
+        self.assertTrue(any(source.get("pmid") for source in papers["sources"]))
+
+    @unittest.skipUnless(
+        RUN_OPTIN_TESTS,
+        "live scholarly opt-in not enabled (set SAM_RUNNER_RUN_OPTIN_TESTS=1)",
+    )
+    def test_literature_scan_uses_live_arxiv(self) -> None:
+        result = self.run_live_runner_or_skip(
+            "run",
+            "literature-scan",
+            "--topic",
+            "retrieval augmented generation",
+            "--domain",
+            "computer science",
+            "--database",
+            "arxiv",
+            "--limit",
+            "3",
+            "--eval",
+            "literature-scan",
+        )
+
+        eval_result = result.read_json("eval-result.json")
+        artifacts = result.read_json("artifacts.json")
+        papers = json.loads(Path(artifacts["papers_json_path"]).read_text(encoding="utf-8"))
+
+        self.assertTrue(eval_result["passed"])
+        self.assertEqual(artifacts["search_mode"], "live")
+        self.assertEqual(artifacts["source_database"], "arXiv")
+        self.assertGreater(artifacts["sources_count"], 0)
+        self.assertTrue(any(source.get("arxiv_id") for source in papers["sources"]))
+
+    @unittest.skipUnless(
+        RUN_OPTIN_TESTS and bool(SEMANTIC_SCHOLAR_API_KEY),
+        "live Semantic Scholar opt-in not enabled (set SAM_RUNNER_RUN_OPTIN_TESTS=1 and SEMANTIC_SCHOLAR_API_KEY)",
+    )
+    def test_literature_scan_uses_live_semantic_scholar(self) -> None:
+        result = self.run_live_runner_or_skip(
+            "run",
+            "literature-scan",
+            "--topic",
+            "transformer language models",
+            "--domain",
+            "computer science",
+            "--database",
+            "openalex",
+            "--limit",
+            "3",
+            "--enrich-semantic-scholar",
+            "--eval",
+            "literature-scan",
+        )
+
+        eval_result = result.read_json("eval-result.json")
+        artifacts = result.read_json("artifacts.json")
+        enrichment = Path(artifacts["semantic_scholar_enrichment_path"] or "")
+
+        self.assertTrue(eval_result["passed"])
+        self.assertTrue(artifacts["semantic_scholar_requested"])
+        self.assertEqual(artifacts["semantic_scholar_mode"], "live")
+        self.assertTrue(enrichment.is_file())
+        self.assertGreaterEqual(artifacts["semantic_scholar_attempts"], 1)
+
+    @unittest.skipUnless(
         RUN_OPTIN_TESTS and gbrain_available(),
         "gbrain write opt-in not enabled (set SAM_RUNNER_RUN_OPTIN_TESTS=1) or gbrain unavailable",
     )
@@ -1109,13 +1286,65 @@ new file mode 100644
             self.assertEqual(read_back.returncode, 0, msg=read_back.stderr)
             self.assertIn("Sam Runner Opt-In Write Test", read_back.stdout)
         finally:
-            subprocess.run(
-                [str(gbrain_binary()), "delete", slug],
+            delete_gbrain_slug(slug)
+
+    @unittest.skipUnless(
+        RUN_OPTIN_TESTS and gbrain_available(),
+        "approved research-packet GBrain write opt-in not enabled (set SAM_RUNNER_RUN_OPTIN_TESTS=1) or gbrain unavailable",
+    )
+    def test_research_packet_writes_durable_gbrain_note_when_approved(self) -> None:
+        slug = f"sam-runner-packet-write-test-{uuid.uuid4().hex[:8]}"
+        try:
+            packet = self.run_runner(
+                "run",
+                "research-packet",
+                "--topic",
+                "local-first AI memory systems",
+                "--domain",
+                "computer science",
+                "--fixture",
+                str(FIXTURES_DIR / "openalex-literature-scan.json"),
+                "--enrich-semantic-scholar",
+                "--semantic-scholar-fixture",
+                str(FIXTURES_DIR / "semantic-scholar-literature-scan.json"),
+                "--limit",
+                "3",
+                "--eval",
+                "research-packet",
+                "--write",
+                "--approve-gbrain-write",
+                "--slug",
+                slug,
+                "--tags",
+                "sam,packet,opt-in",
+            )
+
+            eval_result = packet.read_json("eval-result.json")
+            artifacts = packet.read_json("artifacts.json")
+            gbrain_run = Path(artifacts["gbrain_run"] or "")
+            gbrain_artifacts = json.loads((gbrain_run / "artifacts.json").read_text(encoding="utf-8"))
+            packet_export = Path(artifacts["packet_export_path"]).read_text(encoding="utf-8")
+
+            self.assertTrue(eval_result["passed"])
+            self.assertTrue(artifacts["write_requested"])
+            self.assertTrue(artifacts["gbrain_write_approved"])
+            self.assertTrue(gbrain_run.is_dir())
+            self.assertTrue(gbrain_artifacts["write_requested"])
+            self.assertTrue(gbrain_artifacts["write_attempted"])
+            self.assertTrue(gbrain_artifacts["write_ok"])
+            self.assertIn(str(gbrain_run), packet_export)
+
+            read_back = subprocess.run(
+                [str(gbrain_binary()), "get", slug],
                 cwd=str(GBRAIN_REPO),
                 capture_output=True,
                 text=True,
                 check=False,
             )
+            self.assertEqual(read_back.returncode, 0, msg=read_back.stderr)
+            self.assertIn("Research Packet: local-first AI memory systems", read_back.stdout)
+        finally:
+            delete_gbrain_slug(slug)
 
 
 def is_relative_to(path: Path, root: Path) -> bool:

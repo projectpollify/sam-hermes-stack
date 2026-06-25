@@ -56,6 +56,8 @@ Last updated: 2026-06-24
 - [x] Add run-retention cleanup regression tests.
 - [x] Add opt-in GBrain write regression test.
 - [x] Add PDF export regression test to default suite or opt-in suite.
+- [x] Add opt-in live scholarly API regression coverage for OpenAlex, PubMed, arXiv, and Semantic Scholar when configured.
+- [x] Add opt-in approved durable `research-packet` to GBrain regression coverage.
 
 ## Phase 5: Gated Self-Improvement
 
